@@ -11,7 +11,8 @@ This is the buggy mode, faithful to the postmortem:
 
 Why a generator: the deterministic scheduler must decide who runs next after
 EVERY store operation. So run() is a generator that does one store operation,
-then `yield`s control back to the scheduler. A "slow" Enactor is simply one
+then `yield`s a short label of what it did (for the trace) and hands control
+back to the scheduler. A "slow" Enactor is simply one
 the scheduler doesn't advance for a while. No threads, no sleep().
 """
 
@@ -47,7 +48,7 @@ class Enactor:
         self._is_blocked = is_blocked
         self._cleanup_keep = cleanup_keep
 
-    def run(self) -> Iterator[None]:
+    def run(self) -> Iterator[str]:
         """One pass: apply the latest plan to every endpoint, then clean up.
 
         Yields after every store operation, so the scheduler can interleave
@@ -58,13 +59,13 @@ class Enactor:
 
         # Read: which plan should I apply?
         generation = self._store.latest_generation()
-        yield
+        yield f"read latest={generation}"
         if generation == 0:
             return  # no plan published yet
 
         # CHECK (time of check): one-time, against the first endpoint only.
         applied = self._store.get_endpoint(self._endpoints[0]).active_generation
-        yield
+        yield f"check {self._endpoints[0]}={applied} vs {generation}"
         if generation <= applied:
             return  # already up to date
 
@@ -72,7 +73,7 @@ class Enactor:
         # deleted it, the state is inconsistent and this pass gives up.
         if applied != 0:
             current = self._store.get_plan(applied)
-            yield
+            yield f"read plan {applied}" + (" MISSING" if current is None else "")
             if current is None:
                 return  # stuck: cannot roll forward, nothing written
 
@@ -81,14 +82,14 @@ class Enactor:
         # have applied a newer generation. This gap is the TOCTOU.
         for endpoint in self._endpoints:
             while self._is_blocked(endpoint):
-                yield  # retry later with the SAME generation
+                yield f"blocked {endpoint}"  # retry later, SAME generation
             self._store.set_endpoint(endpoint, generation)
-            yield
+            yield f"write {endpoint}={generation}"
 
         if self._cleanup_keep is not None:
             yield from self._cleanup(generation)
 
-    def _cleanup(self, applied_generation: int) -> Iterator[None]:
+    def _cleanup(self, applied_generation: int) -> Iterator[str]:
         """Delete plans older than applied_generation - cleanup_keep.
 
         Age is the ONLY criterion. Nothing checks whether an endpoint still
@@ -98,8 +99,8 @@ class Enactor:
         assert self._cleanup_keep is not None
         threshold = applied_generation - self._cleanup_keep
         generations = self._store.list_generations()
-        yield
+        yield f"list plans {generations}"
         for g in generations:
             if g < threshold:
                 self._store.delete_plan(g)  # unconditional delete
-                yield
+                yield f"delete plan {g}"

@@ -1,0 +1,94 @@
+import csv
+import random
+
+import pytest
+
+from raceproof.sim import main, simulate
+
+# Pinned by running the simulator; if these change, determinism or the
+# model changed and the difference must be explained.
+OUTAGE_SEED = 8
+TRANSIENT_SEED = 1
+
+
+def test_same_seed_replays_identically():
+    assert simulate(42) == simulate(42)  # includes the full trace
+
+
+def test_different_seeds_give_different_traces():
+    assert simulate(1).trace != simulate(2).trace
+
+
+def test_known_seed_reproduces_full_outage_and_stuck_state():
+    r = simulate(OUTAGE_SEED)
+    assert r.violated == ("I1", "I2", "I3", "I4")
+    assert r.first_step_by_invariant == (
+        ("I1", 86), ("I2", 75), ("I3", 86), ("I4", 97),
+    )
+    assert r.first_violation_step == 75
+
+
+def test_known_seed_with_transient_break_on_non_first_endpoint():
+    # A stale write breaks ep-3 for one step; the next normal write heals it.
+    # Only a break on the checked (first) endpoint gets stuck (D3, D5).
+    r = simulate(TRANSIENT_SEED)
+    assert r.violated == ("I1", "I2", "I3")
+    ops = {e.step: (e.actor, e.op) for e in r.trace}
+    assert ops[186] == ("B", "delete plan 14")
+    assert ops[191] == ("A", "write ep-3=14")
+    assert ops[192] == ("C", "write ep-3=20")
+
+
+def test_global_random_state_is_untouched():
+    random.seed(123)
+    before = random.getstate()
+    simulate(5)
+    assert random.getstate() == before
+
+
+def test_result_does_not_depend_on_global_random_state():
+    random.seed(1)
+    a = simulate(9)
+    random.seed(999)
+    b = simulate(9)
+    assert a == b
+
+
+def test_trace_has_one_entry_per_step():
+    r = simulate(3, steps=50)
+    assert [e.step for e in r.trace] == list(range(50))
+
+
+def test_unknown_fix_is_rejected():
+    with pytest.raises(ValueError):
+        simulate(1, fixes=frozenset({"A"}))
+
+
+def test_invalid_sizes_are_rejected():
+    with pytest.raises(ValueError):
+        simulate(1, steps=0)
+    with pytest.raises(ValueError):
+        simulate(1, endpoints=0)
+
+
+def test_cli_single_seed_prints_summary_and_tail(capsys):
+    assert main(["--seed", str(OUTAGE_SEED), "--tail", "5"]) == 0
+    out = capsys.readouterr().out
+    assert f"seed={OUTAGE_SEED}" in out
+    assert "first violation at step 75: I1@86 I2@75 I3@86 I4@97" in out
+    assert "--- last 5 steps ---" in out
+
+
+def test_cli_batch_writes_one_row_per_seed(tmp_path):
+    out = tmp_path / "runs.csv"
+    assert main(["--seeds", "3", "--out", str(out), "--steps", "100"]) == 0
+    rows = list(csv.DictReader(out.open()))
+    assert [r["seed"] for r in rows] == ["0", "1", "2"]
+    assert rows[0]["first_violation_step"] == str(
+        simulate(0, steps=100).first_violation_step or ""
+    )
+
+
+def test_cli_batch_without_out_is_an_error():
+    with pytest.raises(SystemExit):
+        main(["--seeds", "3"])

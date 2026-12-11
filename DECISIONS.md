@@ -41,3 +41,21 @@ After the outage, every later pass aborts, so I4 (self-recovery) is violated
 the same way it was in production. Without this step the model would
 self-heal by accident and hide I4. Fix C will add the self-heal: when the
 current plan is missing, apply the latest plan instead of giving up.
+
+## D6. Slowness, blocking and ordering all drawn from one seeded RNG, over threads with injected sleeps
+
+Because a single `random.Random(seed)` instance, consumed in a fixed order,
+makes the whole run a pure function of the seed. Per run, the simulator draws
+in this order:
+
+1. `slow_enactor = rng.choice(["A", "B", "C"])`
+2. `slow_weight = rng.uniform(0.02, 0.2)`. Each step picks the next actor with
+   `rng.choices` using weights Planner 0.3, normal Enactor 1.0, slow Enactor
+   `slow_weight`. A low weight means the scheduler rarely advances that
+   Enactor, so its one-time check goes stale: that is what "slow" means here.
+3. During the run, every time an Enactor asks whether a write is blocked, the
+   answer is `rng.random() < 0.1`. A blocked write is retried later with the
+   same generation, which widens the TOCTOU window.
+
+Nothing reads the clock, the global `random` module, or set/hash ordering.
+Replays are exact for a given Python version; CI pins 3.12.

@@ -22,11 +22,11 @@ def full_outage() -> tuple[InMemoryStore, Planner, list[dict[str, int]]]:
     p = Planner(s)
     history: list[dict[str, int]] = []
 
-    def step(g: Iterator[None]) -> None:
+    def step(g: Iterator[str]) -> None:
         next(g)
         history.append(applied_generations(s, EPS))
 
-    def finish(g: Iterator[None]) -> None:
+    def finish(g: Iterator[str]) -> None:
         for _ in g:
             history.append(applied_generations(s, EPS))
 
