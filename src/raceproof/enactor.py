@@ -1,6 +1,7 @@
 """Enactor: picks up the latest plan and applies it to each endpoint.
 
-The apply loop is not implemented yet (see TODOs in run()).
+This is the buggy mode, faithful to the postmortem: the "is my plan newer?"
+check happens once, before any write, and is never repeated.
 
 Why a generator: the deterministic scheduler must decide who runs next after
 EVERY store operation. So run() is a generator that does one store operation,
@@ -35,22 +36,31 @@ class Enactor:
         self._is_blocked = is_blocked
 
     def run(self) -> Iterator[None]:
-        """Apply the latest plan to every endpoint, one store op per step.
+        """One pass: apply the latest plan to every endpoint.
 
-        TODO (buggy mode, faithful to the postmortem):
-        # yield after each store operation
-
-          1. Read the latest plan generation from the store.
-          2. ONE-TIME check, here at the start only: is it newer than what the
-             first endpoint currently has applied? If not, return.
-          3. For each endpoint, in order:
-               - while is_blocked(endpoint): yield and retry
-               - write the plan generation to the endpoint (unconditional)
-               - yield
-          4. Do NOT re-check the generation before step 3's write. That gap
-             between the check (2) and the write (3) is the TOCTOU.
-
-        Later, behind flags, this gains Fix A (conditional write at write time)
-        and Fix C (self-heal if the active plan is missing).
+        Yields after every store operation, so the scheduler can interleave
+        other actors at each of these points.
         """
-        raise NotImplementedError("Enactor apply loop not implemented yet")
+        if not self._endpoints:
+            return
+
+        # Read: which plan should I apply?
+        generation = self._store.latest_generation()
+        yield
+        if generation == 0:
+            return  # no plan published yet
+
+        # CHECK (time of check): one-time, against the first endpoint only.
+        applied = self._store.get_endpoint(self._endpoints[0]).active_generation
+        yield
+        if generation <= applied:
+            return  # already up to date
+
+        # USE (time of use): unconditional writes, no re-check.
+        # Between the CHECK above and each write below, other Enactors may
+        # have applied a newer generation. This gap is the TOCTOU.
+        for endpoint in self._endpoints:
+            while self._is_blocked(endpoint):
+                yield  # retry later with the SAME generation
+            self._store.set_endpoint(endpoint, generation)
+            yield
