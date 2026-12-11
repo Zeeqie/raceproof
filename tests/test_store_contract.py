@@ -160,6 +160,29 @@ def test_ddb_conditional_delete_rejects_100_endpoints(ddb_store):
     assert ddb_store.get_plan(1) == plan(1)
 
 
+def test_ddb_clear_tables_empties_both_tables(ddb_store):
+    for g in range(1, 31):  # more than one BatchWriteItem chunk (25)
+        ddb_store.put_plan(plan(g))
+    ddb_store.set_endpoint("ep-1", 30)
+    assert ddb_store.clear_tables() == 31
+    assert ddb_store.list_generations() == []
+    assert ddb_store.get_endpoint("ep-1").active_generation == 0
+    assert ddb_store.clear_tables() == 0
+
+
+def test_ddb_counts_every_request_by_operation(ddb_store):
+    before = ddb_store.request_counts.copy()
+    ddb_store.put_plan(plan(1))
+    ddb_store.get_plan(1)
+    ddb_store.set_endpoint_if_newer("ep-1", 1)
+    ddb_store.set_endpoint_if_newer("ep-1", 1)  # rejected: still one request
+    ddb_store.delete_plan_if_unused(1, EPS)
+    ddb_store.latest_generation()
+    diff = ddb_store.request_counts - before
+    assert diff == {"PutItem": 1, "GetItem": 1, "UpdateItem": 2,
+                    "TransactWriteItems": 1, "Scan": 1}
+
+
 # --- DynamoDB safety guard (no network needed) ---
 
 

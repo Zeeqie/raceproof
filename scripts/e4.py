@@ -54,6 +54,7 @@ import botocore  # noqa: E402
 
 from raceproof.ddb_local import wait_until_ready  # noqa: E402
 from raceproof.dynamodb import DynamoDBStore, is_local_endpoint  # noqa: E402
+from raceproof.runlog import LATENCY_COLUMNS, RUN_COLUMNS, latency_rows, progress, run_row  # noqa: E402
 from raceproof.threaded import ThreadedConfig, run_threaded  # noqa: E402
 
 # (label, fixes, slow_phase). Buggy under both delay models (D12); fixes
@@ -65,16 +66,6 @@ CONFIGS = (
     ("A/after-check", frozenset({"A"}), "after-check"),
     ("A+B/after-check", frozenset({"A", "B"}), "after-check"),
 )
-
-RUN_COLUMNS = (
-    "config", "seed", "fixes", "slow_phase", "duration_s", "slow_enactor",
-    "slow_delay_ms", "wall_s", "samples", "mean_sample_ms", "broke",
-    "first_break_s", "broken_samples", "unconfirmed_samples", "i2",
-    "broken_at_end", "plans_published", "passes", "rejected_writes",
-    "skipped_deletes", "self_heals",
-)
-LATENCY_COLUMNS = ("config", "seed", "op", "outcome", "micros")
-
 
 def _run(cmd: list[str]) -> str | None:
     try:
@@ -145,23 +136,10 @@ def main(argv: list[str] | None = None) -> int:
                     r = run_threaded(store, seed, cfg)
                 finally:
                     store.delete_tables()
-                runs_w.writerow([
-                    label, r.seed, "+".join(r.fixes) or "none", r.slow_phase, r.duration_s,
-                    r.slow_enactor, f"{r.slow_delay_ms:.1f}", f"{r.wall_s:.3f}", r.samples,
-                    f"{r.mean_sample_ms:.2f}", int(r.broke),
-                    "" if r.first_break_s is None else f"{r.first_break_s:.3f}",
-                    r.broken_samples, r.unconfirmed_samples, int(r.i2), int(r.broken_at_end),
-                    r.plans_published, r.passes, r.rejected_writes, r.skipped_deletes, r.self_heals,
-                ])
-                for t in r.timings:
-                    lat_w.writerow([label, r.seed, t.op, t.outcome, t.micros])
+                runs_w.writerow(run_row(label, r))
+                lat_w.writerows(latency_rows(label, r))
                 done += 1
-                print(
-                    f"[{done:>3}/{total}] seed={seed:<3} {label:<17} broke={int(r.broke)} "
-                    f"end={int(r.broken_at_end)} i2={int(r.i2)} rejected={r.rejected_writes} "
-                    f"wall={r.wall_s:.2f}s",
-                    flush=True,
-                )
+                print(progress(done, total, label, r), flush=True)
     print(f"{total} runs in {time.monotonic() - t_start:.0f} s -> {args.out_dir}")
     return 0
 

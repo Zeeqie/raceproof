@@ -19,6 +19,8 @@ local endpoint it uses fixed dummy credentials, so it never reads ~/.aws.
 
 from __future__ import annotations
 
+import threading
+from collections import Counter
 from collections.abc import Sequence
 from urllib.parse import urlparse
 
@@ -66,6 +68,19 @@ class DynamoDBStore(Store):
         self._client = boto3.client("dynamodb", **kwargs)
         self.plans_table = f"{table_prefix}-plans"
         self.endpoints_table = f"{table_prefix}-endpoints"
+        # Every API call made through this client, by operation name (one per
+        # HTTP request: each Scan page and each retry attempt counts). Used for
+        # cost estimates and the AWS demo's request cap (D14).
+        self.request_counts: Counter[str] = Counter()
+        self._count_lock = threading.Lock()
+        self._client.meta.events.register("before-send.dynamodb", self._count_request)
+
+    def _count_request(self, request, **kwargs) -> None:
+        target = request.headers.get("X-Amz-Target", b"")
+        if isinstance(target, bytes):
+            target = target.decode()
+        with self._count_lock:
+            self.request_counts[target.rsplit(".", 1)[-1] or "unknown"] += 1
 
     # --- table lifecycle (tests and demo) ---
     def create_tables(self) -> None:
@@ -89,6 +104,31 @@ class DynamoDBStore(Store):
             except ClientError as e:
                 if e.response["Error"]["Code"] != "ResourceNotFoundException":
                     raise
+
+    def clear_tables(self) -> int:
+        """Delete every item in both tables; return how many were deleted.
+
+        For reusing existing tables between runs (the AWS demo) instead of
+        creating new ones. Consistent Scan of keys only, then BatchWriteItem
+        deletes in chunks of 25, retrying unprocessed items.
+        """
+        deleted = 0
+        for table, key in ((self.plans_table, "generation"), (self.endpoints_table, "endpoint")):
+            keys: list[dict] = []
+            for page in self._client.get_paginator("scan").paginate(
+                TableName=table,
+                ProjectionExpression="#k",
+                ExpressionAttributeNames={"#k": key},
+                ConsistentRead=True,
+            ):
+                keys += [{key: item[key]} for item in page["Items"]]
+            for i in range(0, len(keys), 25):
+                pending = {table: [{"DeleteRequest": {"Key": k}} for k in keys[i:i + 25]]}
+                while pending:
+                    resp = self._client.batch_write_item(RequestItems=pending)
+                    pending = resp.get("UnprocessedItems") or {}
+            deleted += len(keys)
+        return deleted
 
     # --- plans table ---
     def put_plan(self, plan: Plan) -> None:

@@ -243,3 +243,63 @@ Choices:
 
 Both scanners and actionlint are free and open source; GitHub-hosted
 runners are free for public repositories.
+
+## D14. AWS demo: Terraform-owned tables with local state, a measured cost ceiling, and guards in the script, over ad-hoc tables
+
+One short demo on real DynamoDB (`ap-southeast-1`), then `terraform
+destroy`. Runbook: docs/aws-demo.md.
+
+- **Local Terraform state, gitignored**, over a remote backend. Remote state
+  (an S3 bucket, plus locking) is for teams and long-lived infrastructure.
+  Here one person applies once and destroys within the hour, and the remote
+  backend would itself be AWS resources that cost money and outlive the
+  demo. The risk of local state is losing it before `destroy`; the runbook
+  covers that with a by-name delete and a verification that lists anything
+  named `raceproof*` or tagged `project=raceproof`.
+- **Exact versions** (`terraform = 1.16.1`, `hashicorp/aws = 6.75.0`) and a
+  committed `.terraform.lock.hcl` with hashes for macOS arm64 and Linux
+  amd64: the provider binary is verified, not just named.
+- **`allowed_account_ids`** in the provider and an account check in the
+  demo script: neither will touch an account other than the one passed in
+  (`TF_VAR_allowed_account_id`, `RACEPROOF_AWS_ACCOUNT_ID`; never
+  committed), whatever credentials happen to be active.
+- **On-demand, no deletion protection, no point-in-time recovery**: nothing
+  is billed when idle, `destroy` removes everything, and there are no
+  backups left behind.
+- **Tables reused and cleared between runs**, over fresh tables per run as
+  in E4. Creating and deleting a table on AWS takes seconds to minutes, not
+  milliseconds; tables created by a script are outside Terraform's state,
+  so a crash would leave orphans that `destroy` does not know about. The
+  script never creates or deletes tables: it checks they are on-demand and
+  tagged `project=raceproof`, then clears their items (a consistent Scan of
+  keys plus BatchWriteItem deletes) before each run and after the last.
+  Clearing costs requests; they are counted in the estimate.
+- **Approval by environment variable** (`RACEPROOF_I_APPROVE_AWS=1`), and
+  no make target for the AWS run, so it cannot start by accident.
+- **Cost measured, not guessed.** `scripts/aws_demo.py --target local` runs
+  the same code, configs and run count on DynamoDB Local and counts every
+  request by operation (a botocore hook in `DynamoDBStore`).
+  `scripts/aws_cost.py` prices those counts from a committed snapshot of the
+  AWS Price List API (`experiments/aws_demo/prices.json`, source URL inside)
+  and converts at a fixed USD->MYR rate (4.176, Bank Negara Malaysia selling
+  rate read 2026-12-11). It makes no network calls, so the estimate
+  regenerates identically. Real DynamoDB adds network
+  latency to every call, so the AWS run makes fewer requests in the same
+  time: the local count is an upper bound. Where the docs are silent (does a
+  delete of a missing item, or a ConditionCheck, consume a unit?) the
+  estimate assumes it does.
+- **A hard request cap** (`--max-requests`, default 80,000): the script stops
+  before a run that could pass it. The cap sits above the dry run's total
+  plus 1.5x its largest run (a test checks this against the committed dry
+  run). Ceiling cost at the cap, pricing every request as a 25-item batch
+  write, is in cost_estimate.md.
+- **Dry-run variance, disclosed.** The dry run was run twice: the first,
+  with the cap overridden, made 58,453 requests and was overwritten; the
+  committed second made 64,524 (threaded runs are not reproducible). The
+  first cap considered, 60,000, would have stopped the dry run early;
+  80,000 was chosen after measuring.
+- **Free plan.** AWS states that a Free plan account is not charged unless
+  it upgrades to the Paid plan; usage is paid from its credits, and the
+  account closes when the credits or 6 months run out. DynamoDB's always-free
+  allowance (25 RCU/WCU) covers provisioned capacity only, not on-demand, so
+  this demo draws down credits by the estimated amount.

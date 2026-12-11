@@ -8,7 +8,7 @@ ENDPOINTS := 3
 K         := 3
 SIM       := $(PY) -m raceproof.sim --seeds $(SEEDS) --steps $(STEPS) --endpoints $(ENDPOINTS) --k $(K)
 
-.PHONY: test e1 e2 e4 e4-summary regen-check replay ddb-up ddb-down test-ddb
+.PHONY: test e1 e2 e4 e4-summary regen-check replay ddb-up ddb-down test-ddb aws-dry-run aws-cost
 
 $(PY):
 	$(PYTHON) -m venv $(VENV)
@@ -82,3 +82,12 @@ e4: $(PY)
 
 e4-summary: $(PY)
 	$(PY) scripts/e4_summary.py experiments/e4 --out experiments/e4/summary.md
+
+# AWS demo, step 1 (free): measure the exact requests the AWS run would make,
+# on DynamoDB Local, then price them. Needs `make ddb-up`. The AWS run itself
+# has no make target on purpose: it is run by hand from docs/aws-demo.md.
+aws-dry-run: $(PY)
+	$(PY) scripts/aws_demo.py --target local --out-dir experiments/aws_demo/local_dry_run
+
+aws-cost: $(PY)
+	$(PY) scripts/aws_cost.py

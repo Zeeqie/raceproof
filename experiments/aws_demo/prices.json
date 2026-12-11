@@ -1,0 +1,18 @@
+{
+  "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonDynamoDB/20261210175451/ap-southeast-1/index.json",
+  "publicationDate": "2026-12-10T17:54:51Z",
+  "version": "20261210175451",
+  "region": "ap-southeast-1",
+  "read_request_unit": {
+    "sku": "XF4WN9CQUFPSY9SQ",
+    "usagetype": "APS1-ReadRequestUnits",
+    "unit": "ReadRequestUnits",
+    "usd": "0.0000001425"
+  },
+  "write_request_unit": {
+    "sku": "PZTVP859DVDCGT8X",
+    "usagetype": "APS1-WriteRequestUnits",
+    "unit": "WriteRequestUnits",
+    "usd": "0.0000007100"
+  }
+}
