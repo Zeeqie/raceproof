@@ -83,7 +83,14 @@ def e4_table(runs: list[dict[str, str]]) -> list[str]:
     return out
 
 
-def e5_tables(lat: list[dict[str, str]]) -> list[str]:
+def backend_label(env: dict) -> str:
+    """Which backend the latencies come from, from environment.json."""
+    if env.get("target") == "aws":
+        return f"AWS DynamoDB ({env.get('region')})"
+    return "DynamoDB Local"
+
+
+def e5_tables(lat: list[dict[str, str]], backend: str = "DynamoDB Local") -> list[str]:
     by_key: dict[tuple[str, str], list[int]] = defaultdict(list)
     by_op: dict[str, list[int]] = defaultdict(list)
     sources: dict[str, list[str]] = defaultdict(list)
@@ -95,7 +102,7 @@ def e5_tables(lat: list[dict[str, str]]) -> list[str]:
             sources[r["op"]].append(r["config"])
 
     out = [
-        "#### Latency per call (ms), DynamoDB Local",
+        f"#### Latency per call (ms), {backend}",
         "",
         "| Operation | outcome | calls | mean | p50 | p95 | from configs |",
         "|---|---|---|---|---|---|---|",
@@ -161,14 +168,15 @@ def render(out_dir: Path) -> str:
     lines = ["### E4/E5 environment", "", "| Item | Value |", "|---|---|"]
     for key in ("date_utc", "os", "machine", "cpu", "cpu_count", "python", "boto3",
                 "botocore", "dynamodb_local_image", "docker_server", "endpoint",
-                "runs_per_config"):
-        lines.append(f"| {key} | `{env.get(key)}` |")
+                "runs_per_config", "target", "region", "duration_s", "max_requests"):
+        if key in env:  # fields a run did not record are left out, not shown as None
+            lines.append(f"| {key} | `{env[key]}` |")
     for key, value in env.get("threaded_config", {}).items():
         lines.append(f"| {key} | `{value}` |")
     lines += ["", "### E4 (real backend): per config", ""]
     lines += e4_table(runs)
     lines += ["", "### E5 (cost of the fix)", ""]
-    lines += e5_tables(lat)
+    lines += e5_tables(lat, backend_label(env))
     return "\n".join(lines) + "\n"
 
 

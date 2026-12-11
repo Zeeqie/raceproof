@@ -93,3 +93,37 @@ fixture (which had the same port-only check, deciding skip vs run) and E4.
 
 **Lesson.** A readiness check must exercise the same path the user takes,
 not a cheaper proxy for it.
+
+## INC-4: the AWS demo could not read the `aws login` session; the pre-flight had checked a different path
+
+**Timeline** (all 2026-12-12, before any commit of AWS results)
+
+| Step | Event |
+|---|---|
+| Pre-flight | `aws sts get-caller-identity` (AWS CLI) succeeded: live session, IAM user, Free plan. |
+| Plan, apply | Plan exactly 2 to add; `terraform apply` created the two tables (11 s). |
+| Demo | `scripts/aws_demo.py --target aws` failed while creating its boto3 client: `MissingDependencyException: Using the login credential provider requires an additional dependency ... "botocore[crt]"`. |
+| Destroy | Ran anyway (chained after the demo): 2 destroyed. `list-tables` empty, tag search `[]`, Terraform state empty. |
+
+**Root cause.** The pre-flight proved the credentials work through the AWS
+CLI, but the demo uses boto3. The CLI bundles the native library that reads
+an `aws login` session; boto3 needs it installed separately (`botocore[crt]`).
+The check tested a cheaper proxy instead of the path the code takes, the
+same mistake as INC-3.
+
+**Impact.** No DynamoDB request was sent: the failure happened before the
+first one, so the cost was 0 requests / RM0. The two tables existed, empty,
+for under a minute (on-demand tables cost nothing idle). The script's
+guards (account check, tag check) never ran.
+
+**Fix.** The CLI exports its short-lived credentials as environment
+variables in a subshell around each command
+(`aws configure export-credentials --format env`), so boto3 reads them from
+the environment and they vanish when the command ends; nothing is added to
+the dependencies. A boto3 pre-flight (`aws_demo.py --target aws --preflight`:
+same client, one STS call through boto3, account and not-root checks) runs
+before `terraform apply`, with the same subshell; if it fails, nothing is
+applied.
+
+**Lesson.** A pre-flight check proves only the path it exercises. Check
+with the same library and credential source the real run will use.

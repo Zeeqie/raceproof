@@ -11,7 +11,9 @@ Inputs (all committed under experiments/aws_demo/):
                                (read 2026-12-11)
 
 No network calls: everything comes from committed files and the constants
-below. Writes cost_estimate.md with every step of the arithmetic.
+below. Writes cost_estimate.md with every step of the arithmetic, and, once
+the AWS run exists, aws/cost_from_requests.md: its own counted requests
+priced with the same rules.
 
 Units per request (DynamoDB docs, read-write-operations.html and the
 on-demand pricing page), taking the costlier reading where the docs are
@@ -45,14 +47,13 @@ WRITE_OPS = ("PutItem", "UpdateItem", "DeleteItem", "BatchWriteItem", "TransactW
 CONTROL_OPS = ("CreateTable", "DeleteTable", "DescribeTable", "ListTagsOfResource")
 
 
-def render(d: Path) -> str:
-    req = json.loads((d / "local_dry_run" / "requests.json").read_text())
-    with open(d / "local_dry_run" / "runs.csv", newline="") as f:
+def price_run(run_dir: Path, prices: dict) -> dict:
+    """Units and USD for one run directory's requests.json + runs.csv."""
+    req = json.loads((run_dir / "requests.json").read_text())
+    with open(run_dir / "runs.csv", newline="") as f:
         max_plans = max(int(r["plans_published"]) for r in csv.DictReader(f))
-    prices = json.loads((d / "prices.json").read_text())
     rru = float(prices["read_request_unit"]["usd"])
     wru = float(prices["write_request_unit"]["usd"])
-    myr = USD_TO_MYR
     counts = req["requests_by_operation_all_calls"]
     items_cleared = req["items_cleared_total"]
     scan_rru = max(1, math.ceil(max_plans * PLAN_ITEM_BYTES / 4096))
@@ -78,45 +79,83 @@ def render(d: Path) -> str:
 
     total_rru = sum(r[3] for r in rows if r[4] == "RRU")
     total_wru = sum(r[3] for r in rows if r[4] == "WRU")
-    usd_r, usd_w = total_rru * rru, total_wru * wru
-    usd = usd_r + usd_w
-    total_requests = sum(counts.values())
-    cap = json.loads((d / "local_dry_run" / "environment.json").read_text())["max_requests"]
-    worst_units = 25  # every capped request billed as a full 25-item batch write
-    worst_usd = cap * worst_units * wru
+    return {
+        "req": req, "rows": rows, "max_plans": max_plans, "scan_rru": scan_rru,
+        "rru": rru, "wru": wru, "total_rru": total_rru, "total_wru": total_wru,
+        "usd_r": total_rru * rru, "usd_w": total_wru * wru,
+        "usd": total_rru * rru + total_wru * wru,
+        "total_requests": sum(counts.values()),
+    }
 
-    out = [
-        "### AWS demo cost estimate",
-        "",
-        f"Requests measured by the local dry run (`{req['runs_completed']}` runs, "
-        f"same code and configs as the AWS run): **{total_requests}**. Real DynamoDB "
-        "adds network latency to every call, so the AWS run makes fewer requests "
-        "in the same time: these counts are an upper bound.",
-        "",
-        "| Operation | requests | units each | units | type |",
-        "|---|---|---|---|---|",
-    ]
-    for op, n, each, units, kind in sorted(rows):
+
+def _units_lines(c: dict, prices: dict) -> list[str]:
+    myr = USD_TO_MYR
+    out = ["| Operation | requests | units each | units | type |", "|---|---|---|---|---|"]
+    for op, n, each, units, kind in sorted(c["rows"]):
         out.append(f"| {op} | {n} | {each} | {units} | {kind} |")
     out += [
         "",
-        f"Scan units: at most {max_plans} plans in a run x {PLAN_ITEM_BYTES} B = "
-        f"{max_plans * PLAN_ITEM_BYTES} B, ceil(/4096) = {scan_rru} RRU per Scan.",
+        f"Scan units: at most {c['max_plans']} plans in a run x {PLAN_ITEM_BYTES} B = "
+        f"{c['max_plans'] * PLAN_ITEM_BYTES} B, ceil(/4096) = {c['scan_rru']} RRU per Scan.",
         "",
         "| Item | Value |",
         "|---|---|",
         f"| Price per RRU ({prices['region']}, on-demand Standard) | {prices['read_request_unit']['usd']} USD |",
         f"| Price per WRU | {prices['write_request_unit']['usd']} USD |",
         f"| Price source | AWS Price List API, `{prices['source']}` (publicationDate {prices['publicationDate']}) |",
-        f"| Reads | {total_rru} RRU x {rru} = {usd_r:.6f} USD |",
-        f"| Writes | {total_wru} WRU x {wru} = {usd_w:.6f} USD |",
-        f"| **Total** | **{usd:.6f} USD = {usd * myr:.4f} MYR** |",
+        f"| Reads | {c['total_rru']} RRU x {c['rru']} = {c['usd_r']:.6f} USD |",
+        f"| Writes | {c['total_wru']} WRU x {c['wru']} = {c['usd_w']:.6f} USD |",
+        f"| **Total** | **{c['usd']:.6f} USD = {c['usd'] * myr:.4f} MYR** |",
         f"| USD->MYR | {myr} ({USD_TO_MYR_SOURCE}) |",
+    ]
+    return out
+
+
+def render(d: Path) -> str:
+    prices = json.loads((d / "prices.json").read_text())
+    c = price_run(d / "local_dry_run", prices)
+    myr = USD_TO_MYR
+    cap = json.loads((d / "local_dry_run" / "environment.json").read_text())["max_requests"]
+    worst_units = 25  # every capped request billed as a full 25-item batch write
+    worst_usd = cap * worst_units * c["wru"]
+    out = [
+        "### AWS demo cost estimate",
+        "",
+        f"Requests measured by the local dry run (`{c['req']['runs_completed']}` runs, "
+        f"same code and configs as the AWS run): **{c['total_requests']}**. Real DynamoDB "
+        "adds network latency to every call, so the AWS run makes fewer requests "
+        "in the same time: these counts are an upper bound.",
+        "",
+    ]
+    out += _units_lines(c, prices)
+    out += [
         f"| Storage | under 1 MB for under an hour; first 25 GB-month is 0 USD in the same price list |",
         "",
         f"Hard ceiling: the demo stops before exceeding `--max-requests {cap}`. Even if every "
         f"one of those requests were billed as a full 25-item batch write: {cap} x "
-        f"{worst_units} WRU x {wru} = {worst_usd:.4f} USD = {worst_usd * myr:.4f} MYR.",
+        f"{worst_units} WRU x {c['wru']} = {worst_usd:.4f} USD = {worst_usd * myr:.4f} MYR.",
+    ]
+    return "\n".join(out) + "\n"
+
+
+def render_measured(d: Path) -> str:
+    """The AWS run's own request counts, priced with the same rules."""
+    prices = json.loads((d / "prices.json").read_text())
+    est = price_run(d / "local_dry_run", prices)
+    c = price_run(d / "aws", prices)
+    out = [
+        "### AWS demo: cost from the run's own request counts",
+        "",
+        f"Requests counted by the AWS run itself (`{c['req']['runs_completed']}` of "
+        f"`{c['req']['runs_planned']}` runs, stopped early: `{c['req']['stopped_early']}`): "
+        f"**{c['total_requests']}**, against **{est['total_requests']}** in the local dry "
+        f"run ({100 * c['total_requests'] / est['total_requests']:.1f}%). Same unit rules "
+        "as the estimate. This is a calculation from counted requests, not the AWS bill.",
+        "",
+    ]
+    out += _units_lines(c, prices)
+    out += [
+        f"| Estimate (local dry run, upper bound) | {est['usd']:.6f} USD = {est['usd'] * USD_TO_MYR:.4f} MYR |",
     ]
     return "\n".join(out) + "\n"
 
@@ -127,6 +166,9 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     (args.dir / "cost_estimate.md").write_text(render(args.dir))
     print(f"wrote {args.dir / 'cost_estimate.md'}")
+    if (args.dir / "aws" / "requests.json").exists():
+        (args.dir / "aws" / "cost_from_requests.md").write_text(render_measured(args.dir))
+        print(f"wrote {args.dir / 'aws' / 'cost_from_requests.md'}")
     return 0
 
 

@@ -42,6 +42,24 @@ terraform plan -out=demo.tfplan
 Expect: 2 to add (`raceproof-demo-plans`, `raceproof-demo-endpoints`), 0 to
 change, 0 to destroy.
 
+## 1b. boto3 pre-flight (read-only; STOP if it fails, do not apply)
+
+The AWS CLI and boto3 resolve an `aws login` session differently: boto3
+needs an extra native package for it (docs/incidents.md INC-4). The demo
+therefore gets the CLI's short-lived credentials as environment variables,
+inside a subshell, so they exist only for that one command and are never
+printed or written to disk. The pre-flight uses exactly the same path:
+
+```sh
+( eval "$(aws configure export-credentials --format env)"
+  RACEPROOF_AWS_ACCOUNT_ID=$TF_VAR_allowed_account_id \
+    .venv/bin/python scripts/aws_demo.py --target aws --region ap-southeast-1 \
+    --table-prefix raceproof-demo --preflight )
+```
+
+Expect `preflight ok: boto3 credentials resolved (source: env); ...`. It
+makes one STS call through boto3 and no DynamoDB requests.
+
 ## 2. Create the tables [writes]
 
 ```sh
@@ -50,11 +68,15 @@ terraform apply demo.tfplan
 
 ## 3. Run the demo [writes: items only]
 
+Same subshell pattern as the pre-flight; destroy (step 4) runs whatever
+happens here.
+
 ```sh
 cd ..
-RACEPROOF_I_APPROVE_AWS=1 RACEPROOF_AWS_ACCOUNT_ID=$TF_VAR_allowed_account_id \
-  .venv/bin/python scripts/aws_demo.py --target aws --region ap-southeast-1 \
-  --table-prefix raceproof-demo --out-dir experiments/aws_demo/aws
+( eval "$(aws configure export-credentials --format env)"
+  RACEPROOF_I_APPROVE_AWS=1 RACEPROOF_AWS_ACCOUNT_ID=$TF_VAR_allowed_account_id \
+    .venv/bin/python scripts/aws_demo.py --target aws --region ap-southeast-1 \
+    --table-prefix raceproof-demo --out-dir experiments/aws_demo/aws )
 .venv/bin/python scripts/e4_summary.py experiments/aws_demo/aws --out experiments/aws_demo/aws/summary.md
 ```
 
@@ -90,5 +112,6 @@ aws dynamodb delete-table --region ap-southeast-1 --table-name raceproof-demo-pl
 aws dynamodb delete-table --region ap-southeast-1 --table-name raceproof-demo-endpoints
 ```
 
-Then rerun step 5. Finally, check the next day's bill in Billing and Cost
+Then rerun step 5. After verifying, delete the now-empty local state:
+`rm terraform/terraform.tfstate terraform/terraform.tfstate.backup`. Finally, check the next day's bill in Billing and Cost
 Management (charges appear with a delay).

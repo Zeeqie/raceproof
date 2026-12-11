@@ -4,7 +4,9 @@ All raw data in this folder is produced by `make` targets. E1, E2 and the
 regeneration check are byte-for-byte reproducible: running a target twice
 gives identical files (same sha256). E4/E5 are not: they run real threads
 against DynamoDB Local, so a rerun gives different raw numbers; only their
-summary is reproducible from the committed raw files (`make e4-summary`). Every number in the tables below is script output, copied
+summary is reproducible from the committed raw files (`make e4-summary`).
+The AWS demo is the same: one real run, raw files committed, summaries
+regenerated from them. Every number in the tables below is script output, copied
 verbatim from the generated `*_summary.md`, `regeneration_check.md` and
 `e2/ablation.md` files.
 
@@ -369,6 +371,145 @@ Surprises, flagged and not explained away:
 - **The re-read mattered only in buggy after-check runs**: 11/40 had at
   least one sample where `check()` flagged a break that the re-read did
   not confirm. No run's break was found only by the final check.
+
+## AWS demo: E4 on real DynamoDB (ap-southeast-1)
+
+### Method
+
+| Item | Value |
+|---|---|
+| Runbook | [docs/aws-demo.md](../docs/aws-demo.md); decisions D14, incident INC-4 |
+| Infrastructure | `terraform/`: two on-demand tables, created for the run and destroyed right after (`list-tables` empty, tag search `[]`) |
+| Runner | the same `threaded.py` as E4, through `scripts/aws_demo.py --target aws` |
+| Configs | buggy and Fix A, slow Enactor slow after its check (D12); 10 runs each, seeds 0-9, interleaved; 3 s per run |
+| Between runs | tables reused and cleared (Scan + BatchWriteItem), not recreated (D14) |
+| Credentials | short-lived `aws login` session, exported to the demo process only; boto3 pre-flight before apply (INC-4) |
+| Guards | approval variable, account match, not root, tables on-demand and tagged, 80,000-request cap |
+| Client | the laptop (Malaysia) to `ap-southeast-1` over the internet |
+| Raw data | [aws_demo/aws/](aws_demo/aws/): `runs.csv`, `latency.csv.gz`, `requests.json`, `environment.json` (no account ID) |
+| Tables | `scripts/e4_summary.py experiments/aws_demo/aws` and `scripts/aws_cost.py`, copied verbatim below |
+
+### Limits
+
+- **One run of 10 runs per config.** Rates are from 10 runs; not
+  reproducible run by run (same reasons as E4).
+- **Sparse sampling.** On AWS the monitor sampled only 5.4 (buggy) and 6.0
+  (Fix A) times per run, with a mean gap of 589.3 and 551.2 ms between
+  samples, because every read crosses the internet. A break that starts and
+  heals between two samples is never seen, so "broke" is a weak lower bound.
+  `broken at end` comes from an exact final check after the run stops and
+  is the number to rely on.
+- **Latency includes the internet path** from the laptop to the region, so
+  it is not DynamoDB's own latency and not comparable to E4's absolute
+  numbers.
+- **Cost here is calculated from counted requests**, not read from the AWS
+  bill, which appears later.
+- **Fix B was not run on AWS** (not in the demo's configs).
+
+### Results
+
+### E4/E5 environment
+
+| Item | Value |
+|---|---|
+| date_utc | `2026-12-11T17:19:31Z` |
+| os | `macOS-26.5-arm64-arm-64bit` |
+| python | `3.12.15` |
+| boto3 | `1.44.23` |
+| runs_per_config | `10` |
+| target | `aws` |
+| region | `ap-southeast-1` |
+| duration_s | `3.0` |
+| max_requests | `80000` |
+
+### E4 (real backend): per config
+
+| Config | runs | broke | broken at end | I2 | runs with unconfirmed samples | first break s (median) | samples/run (mean) | sample gap ms (mean) | plans/run (mean) | passes/run (mean) | rejected writes/run (mean) | skipped deletes/run (mean) | wall s/run (mean) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| none/after-check | 10 | 6/10 | 4/10 | 3/10 | 1/10 | 0.90 | 5.4 | 589.3 | 38.3 | 19.6 | 0.0 | 0.0 | 3.26 |
+| A/after-check | 10 | 0/10 | 0/10 | 0/10 | 0/10 | - | 6.0 | 551.2 | 37.9 | 16.9 | 5.9 | 0.0 | 3.35 |
+
+### E5 (cost of the fix)
+
+#### Latency per call (ms), AWS DynamoDB (ap-southeast-1)
+
+| Operation | outcome | calls | mean | p50 | p95 | from configs |
+|---|---|---|---|---|---|---|
+| set_endpoint | done | 324 | 50.42 | 27.82 | 136.68 | none/after-check |
+| set_endpoint_if_newer | ok | 360 | 48.55 | 26.21 | 132.20 | A/after-check |
+| set_endpoint_if_newer | rejected | 59 | 68.83 | 65.58 | 140.26 | A/after-check |
+| set_endpoint_if_newer | all | 419 | 51.41 | 27.77 | 135.56 | A/after-check |
+| delete_plan | done | 667 | 47.05 | 26.13 | 133.42 | none/after-check, A/after-check |
+
+#### Extra latency of the conditional operation (all outcomes)
+
+| Fix | unconditional | conditional | mean diff ms | p50 diff ms | p95 diff ms |
+|---|---|---|---|---|---|
+| Fix A write | set_endpoint | set_endpoint_if_newer | 0.99 | -0.04 | -1.12 |
+| Fix B delete | delete_plan | delete_plan_if_unused | - | - | - |
+
+#### Rejections (Fix A) and skipped deletes (Fix B)
+
+| Config | conditional writes | rejected | rejected % | conditional deletes | skipped | skipped % |
+|---|---|---|---|---|---|---|
+| A/after-check | 419 | 59 | 14.1 | 0 | 0 | - |
+
+### AWS demo: cost from the run's own request counts
+
+Requests counted by the AWS run itself (`20` of `20` runs, stopped early: `None`): **5483**, against **64524** in the local dry run (8.5%). Same unit rules as the estimate. This is a calculation from counted requests, not the AWS bill.
+
+| Operation | requests | units each | units | type |
+|---|---|---|---|---|
+| BatchWriteItem | 43 | 365 items total | 365 | WRU |
+| DeleteItem | 667 | 1 | 667 | WRU |
+| DescribeTable | 2 | 0 (control plane) | 0 | - |
+| GetItem | 2557 | 1 | 2557 | RRU |
+| ListTagsOfResource | 2 | 0 (control plane) | 0 | - |
+| PutItem | 1086 | 1 | 1086 | WRU |
+| Scan | 707 | 1 | 707 | RRU |
+| UpdateItem | 419 | 1 | 419 | WRU |
+
+Scan units: at most 40 plans in a run x 64 B = 2560 B, ceil(/4096) = 1 RRU per Scan.
+
+| Item | Value |
+|---|---|
+| Price per RRU (ap-southeast-1, on-demand Standard) | 0.0000001425 USD |
+| Price per WRU | 0.0000007100 USD |
+| Price source | AWS Price List API, `https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonDynamoDB/20261210175451/ap-southeast-1/index.json` (publicationDate 2026-12-10T17:54:51Z) |
+| Reads | 3264 RRU x 1.425e-07 = 0.000465 USD |
+| Writes | 2537 WRU x 7.1e-07 = 0.001801 USD |
+| **Total** | **0.002266 USD = 0.0095 MYR** |
+| USD->MYR | 4.176 (Bank Negara Malaysia selling rate, read 2026-12-11) |
+| Estimate (local dry run, upper bound) | 0.017144 USD = 0.0716 MYR |
+
+### Interpretation (from the tables only)
+
+- **The race reproduces on real DynamoDB.** Broken at end (exact final
+  check): buggy 4/10, Fix A 0/10. The sampled numbers point the same way
+  but are weak lower bounds (5.4 and 6.0 samples per run, see Limits):
+  buggy 6/10 broke at some sample and 3/10 had a generation go backwards;
+  Fix A 0/10 on both.
+- **Fix A cost no measurable latency here.** Conditional against plain
+  write: mean +0.99 ms, p50 -0.04 ms, p95 -1.12 ms, against a p50 of
+  27.82 ms per plain write. The difference is smaller than the noise of the network
+  path. 14.1% of conditional writes were rejected (E4 on DynamoDB Local:
+  6.7%).
+- **Rejected conditional writes are slower**: p50 65.58 ms against
+  26.21 ms for accepted ones (59 rejected calls). A rejected write comes
+  back as an error response (`ConditionalCheckFailedException`), which is
+  the likely reason; the split of that time was not measured.
+- **Far fewer requests than estimated**: 5,483, 8.5% of the local dry run's
+  64,524, so 0.0095 MYR by the same rules against an estimate of
+  0.0716 MYR. A plain write took p50 27.82 ms here against 1.56 ms on
+  DynamoDB Local (E4), so each 3 s
+  run does fewer passes (19.6 and 16.9 per run, against 287.6 and 188.1 in
+  E4) and the monitor fewer samples.
+
+Surprises, flagged and not explained away:
+
+- **First break came later than in E4** (median 0.90 s against 0.19 s), as
+  expected with 551.2 to 589.3 ms between samples; the true time of the break
+  is anywhere in that gap.
 
 ## Regeneration check
 

@@ -59,6 +59,52 @@ def test_aws_target_refuses_without_valid_account_id(tmp_path, monkeypatch, acco
                    "--table-prefix", "raceproof-demo", "--out-dir", str(tmp_path)])
 
 
+def test_preflight_refuses_without_valid_account_id(monkeypatch):
+    demo = _import("aws_demo")
+    monkeypatch.delenv("RACEPROOF_AWS_ACCOUNT_ID", raising=False)
+    with pytest.raises(SystemExit, match="RACEPROOF_AWS_ACCOUNT_ID"):
+        demo.main(["--target", "aws", "--region", "ap-southeast-1",
+                   "--table-prefix", "raceproof-demo", "--preflight"])
+
+
+def test_preflight_only_for_aws_target():
+    demo = _import("aws_demo")
+    with pytest.raises(SystemExit):
+        demo.main(["--target", "local", "--preflight"])
+
+
+class _FakeSTS:
+    def __init__(self, account, arn):
+        self._ident = {"Account": account, "Arn": arn}
+
+    def get_caller_identity(self):
+        return self._ident
+
+
+@pytest.mark.parametrize("account,arn,message", [
+    ("222222222222", "arn:aws:iam::222222222222:user/x", "different account"),
+    ("111111111111", "arn:aws:iam::111111111111:root", "root user"),
+])
+def test_verify_caller_refuses_wrong_account_and_root(monkeypatch, account, arn, message):
+    import boto3
+
+    demo = _import("aws_demo")
+    monkeypatch.setenv("RACEPROOF_AWS_ACCOUNT_ID", "111111111111")
+    monkeypatch.setattr(boto3, "client", lambda *a, **k: _FakeSTS(account, arn))
+    with pytest.raises(SystemExit, match=message):
+        demo._verify_caller("ap-southeast-1")
+
+
+def test_verify_caller_accepts_matching_iam_user(monkeypatch):
+    import boto3
+
+    demo = _import("aws_demo")
+    monkeypatch.setenv("RACEPROOF_AWS_ACCOUNT_ID", "111111111111")
+    monkeypatch.setattr(boto3, "client",
+                        lambda *a, **k: _FakeSTS("111111111111", "arn:aws:iam::111111111111:user/x"))
+    assert isinstance(demo._verify_caller("ap-southeast-1"), str)
+
+
 def test_demo_cap_covers_the_committed_dry_run():
     demo = _import("aws_demo")
     dry = json.loads((SCRIPTS.parent / "experiments/aws_demo/local_dry_run/requests.json").read_text())
@@ -131,3 +177,21 @@ def test_cost_refuses_unknown_operation(tmp_path):
     p.write_text(json.dumps(d))
     with pytest.raises(SystemExit, match="no unit rule for Query"):
         cost.render(tmp_path)
+
+
+def test_measured_cost_uses_same_rules_and_compares_to_estimate(tmp_path):
+    import shutil
+
+    cost = _import("aws_cost")
+    _fixture(tmp_path)
+    shutil.copytree(tmp_path / "local_dry_run", tmp_path / "aws")
+    req = json.loads((tmp_path / "aws" / "requests.json").read_text())
+    req.update(runs_planned=2, stopped_early=None)
+    req["requests_by_operation_all_calls"] = {"GetItem": 100, "PutItem": 10}
+    req["items_cleared_total"] = 0
+    (tmp_path / "aws" / "requests.json").write_text(json.dumps(req))
+    md = cost.render_measured(tmp_path)
+    # 100 RRU x 1e-7 + 10 WRU x 1e-6 = 0.00002 USD; 110 of 1204 requests
+    assert "**110**, against **1204** in the local dry run (9.1%)" in md
+    assert "**0.000020 USD = 0.0001 MYR**" in md
+    assert "| Estimate (local dry run, upper bound) | 0.000250 USD" in md

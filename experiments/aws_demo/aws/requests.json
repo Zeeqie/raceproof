@@ -1,0 +1,278 @@
+{
+  "target": "aws",
+  "region": "ap-southeast-1",
+  "runs_completed": 20,
+  "runs_planned": 20,
+  "stopped_early": null,
+  "items_cleared_total": 365,
+  "requests_by_operation_all_calls": {
+    "BatchWriteItem": 43,
+    "DeleteItem": 667,
+    "DescribeTable": 2,
+    "GetItem": 2557,
+    "ListTagsOfResource": 2,
+    "PutItem": 1086,
+    "Scan": 707,
+    "UpdateItem": 419
+  },
+  "requests_by_operation_in_runs": {
+    "BatchWriteItem": 43,
+    "DeleteItem": 667,
+    "GetItem": 2557,
+    "PutItem": 1086,
+    "Scan": 703,
+    "UpdateItem": 419
+  },
+  "per_run": [
+    {
+      "config": "none/after-check",
+      "seed": 0,
+      "items_cleared": 15,
+      "requests": {
+        "Scan": 30,
+        "PutItem": 75,
+        "GetItem": 106,
+        "DeleteItem": 49,
+        "BatchWriteItem": 2
+      }
+    },
+    {
+      "config": "A/after-check",
+      "seed": 0,
+      "items_cleared": 14,
+      "requests": {
+        "Scan": 31,
+        "PutItem": 38,
+        "GetItem": 122,
+        "DeleteItem": 42,
+        "BatchWriteItem": 2,
+        "UpdateItem": 41
+      }
+    },
+    {
+      "config": "none/after-check",
+      "seed": 1,
+      "items_cleared": 15,
+      "requests": {
+        "Scan": 30,
+        "PutItem": 77,
+        "GetItem": 124,
+        "DeleteItem": 46,
+        "BatchWriteItem": 2
+      }
+    },
+    {
+      "config": "A/after-check",
+      "seed": 1,
+      "items_cleared": 13,
+      "requests": {
+        "Scan": 37,
+        "PutItem": 40,
+        "GetItem": 131,
+        "DeleteItem": 30,
+        "BatchWriteItem": 2,
+        "UpdateItem": 46
+      }
+    },
+    {
+      "config": "none/after-check",
+      "seed": 2,
+      "items_cleared": 32,
+      "requests": {
+        "Scan": 45,
+        "PutItem": 62,
+        "GetItem": 147,
+        "DeleteItem": 18,
+        "BatchWriteItem": 3
+      }
+    },
+    {
+      "config": "A/after-check",
+      "seed": 2,
+      "items_cleared": 13,
+      "requests": {
+        "Scan": 34,
+        "PutItem": 38,
+        "GetItem": 129,
+        "DeleteItem": 31,
+        "BatchWriteItem": 2,
+        "UpdateItem": 46
+      }
+    },
+    {
+      "config": "none/after-check",
+      "seed": 3,
+      "items_cleared": 38,
+      "requests": {
+        "Scan": 50,
+        "PutItem": 53,
+        "GetItem": 163,
+        "DeleteItem": 6,
+        "BatchWriteItem": 3
+      }
+    },
+    {
+      "config": "A/after-check",
+      "seed": 3,
+      "items_cleared": 12,
+      "requests": {
+        "Scan": 36,
+        "PutItem": 40,
+        "GetItem": 130,
+        "DeleteItem": 35,
+        "BatchWriteItem": 2,
+        "UpdateItem": 43
+      }
+    },
+    {
+      "config": "none/after-check",
+      "seed": 4,
+      "items_cleared": 15,
+      "requests": {
+        "Scan": 30,
+        "PutItem": 75,
+        "GetItem": 104,
+        "DeleteItem": 44,
+        "BatchWriteItem": 2
+      }
+    },
+    {
+      "config": "A/after-check",
+      "seed": 4,
+      "items_cleared": 16,
+      "requests": {
+        "Scan": 33,
+        "PutItem": 38,
+        "GetItem": 124,
+        "DeleteItem": 30,
+        "BatchWriteItem": 2,
+        "UpdateItem": 40
+      }
+    },
+    {
+      "config": "none/after-check",
+      "seed": 5,
+      "items_cleared": 17,
+      "requests": {
+        "Scan": 29,
+        "PutItem": 77,
+        "GetItem": 116,
+        "DeleteItem": 49,
+        "BatchWriteItem": 2
+      }
+    },
+    {
+      "config": "A/after-check",
+      "seed": 5,
+      "items_cleared": 16,
+      "requests": {
+        "Scan": 32,
+        "PutItem": 38,
+        "GetItem": 128,
+        "DeleteItem": 37,
+        "BatchWriteItem": 2,
+        "UpdateItem": 40
+      }
+    },
+    {
+      "config": "none/after-check",
+      "seed": 6,
+      "items_cleared": 17,
+      "requests": {
+        "Scan": 31,
+        "PutItem": 82,
+        "GetItem": 120,
+        "DeleteItem": 39,
+        "BatchWriteItem": 2
+      }
+    },
+    {
+      "config": "A/after-check",
+      "seed": 6,
+      "items_cleared": 13,
+      "requests": {
+        "Scan": 34,
+        "PutItem": 38,
+        "GetItem": 126,
+        "DeleteItem": 34,
+        "BatchWriteItem": 2,
+        "UpdateItem": 41
+      }
+    },
+    {
+      "config": "none/after-check",
+      "seed": 7,
+      "items_cleared": 24,
+      "requests": {
+        "Scan": 33,
+        "PutItem": 68,
+        "GetItem": 119,
+        "DeleteItem": 34,
+        "BatchWriteItem": 2
+      }
+    },
+    {
+      "config": "A/after-check",
+      "seed": 7,
+      "items_cleared": 14,
+      "requests": {
+        "Scan": 34,
+        "PutItem": 36,
+        "GetItem": 126,
+        "DeleteItem": 37,
+        "BatchWriteItem": 2,
+        "UpdateItem": 40
+      }
+    },
+    {
+      "config": "none/after-check",
+      "seed": 8,
+      "items_cleared": 19,
+      "requests": {
+        "Scan": 34,
+        "PutItem": 84,
+        "GetItem": 121,
+        "DeleteItem": 38,
+        "BatchWriteItem": 2
+      }
+    },
+    {
+      "config": "A/after-check",
+      "seed": 8,
+      "items_cleared": 11,
+      "requests": {
+        "Scan": 38,
+        "PutItem": 33,
+        "GetItem": 133,
+        "DeleteItem": 29,
+        "BatchWriteItem": 2,
+        "UpdateItem": 44
+      }
+    },
+    {
+      "config": "none/after-check",
+      "seed": 9,
+      "items_cleared": 39,
+      "requests": {
+        "Scan": 49,
+        "PutItem": 54,
+        "GetItem": 163,
+        "DeleteItem": 5,
+        "BatchWriteItem": 3
+      }
+    },
+    {
+      "config": "A/after-check",
+      "seed": 9,
+      "items_cleared": 12,
+      "requests": {
+        "Scan": 33,
+        "PutItem": 40,
+        "GetItem": 125,
+        "DeleteItem": 34,
+        "BatchWriteItem": 2,
+        "UpdateItem": 38
+      }
+    }
+  ]
+}

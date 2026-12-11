@@ -1,0 +1,15 @@
+{
+  "date_utc": "2026-12-11T17:19:31Z",
+  "target": "aws",
+  "region": "ap-southeast-1",
+  "os": "macOS-26.5-arm64-arm-64bit",
+  "python": "3.12.15",
+  "boto3": "1.44.23",
+  "runs_per_config": 10,
+  "duration_s": 3.0,
+  "configs": [
+    "none/after-check",
+    "A/after-check"
+  ],
+  "max_requests": 80000
+}

@@ -16,6 +16,10 @@ Two targets, one code path:
                    Never creates or deletes tables: it clears their items
                    before each run and after the last (D14).
 
+`--target aws --preflight` builds the same client and checks the caller
+through boto3 (one STS call, no DynamoDB requests, tables need not exist):
+run it before `terraform apply`, with the same credentials as the demo.
+
 Both targets stop before a run if the requests so far plus 1.5x the largest
 run so far would pass --max-requests.
 
@@ -70,17 +74,28 @@ def _isolate_from_aws() -> None:
         os.environ.pop(var, None)
 
 
-def _check_aws_preconditions(store, region: str) -> None:
+def _verify_caller(region: str) -> str:
+    """Check the active credentials, through boto3 itself, belong to the
+    approved account and are not the root user. Returns boto3's credential
+    source (e.g. "env"); never the credentials. One STS call, no DynamoDB."""
     import boto3
 
-    if os.environ.get("RACEPROOF_I_APPROVE_AWS") != "1":
-        sys.exit("refusing: set RACEPROOF_I_APPROVE_AWS=1 to run against real AWS (costs money)")
     expected = os.environ.get("RACEPROOF_AWS_ACCOUNT_ID", "")
     if not (expected.isdigit() and len(expected) == 12):
         sys.exit("refusing: set RACEPROOF_AWS_ACCOUNT_ID to the 12-digit account you approved")
-    actual = boto3.client("sts", region_name=region).get_caller_identity()["Account"]
-    if actual != expected:
+    ident = boto3.client("sts", region_name=region).get_caller_identity()
+    if ident["Account"] != expected:
         sys.exit("refusing: the active credentials belong to a different account")
+    if ident["Arn"].endswith(":root"):
+        sys.exit("refusing: the active credentials are the account root user")
+    creds = boto3.DEFAULT_SESSION.get_credentials() if boto3.DEFAULT_SESSION else None
+    return creds.method if creds else "unknown"
+
+
+def _check_aws_preconditions(store, region: str) -> None:
+    if os.environ.get("RACEPROOF_I_APPROVE_AWS") != "1":
+        sys.exit("refusing: set RACEPROOF_I_APPROVE_AWS=1 to run against real AWS (costs money)")
+    _verify_caller(region)
     client = store._client
     for table in (store.plans_table, store.endpoints_table):
         desc = client.describe_table(TableName=table)["Table"]
@@ -101,8 +116,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--runs", type=int, default=DEFAULT_RUNS)
     ap.add_argument("--duration", type=float, default=DEFAULT_DURATION)
     ap.add_argument("--max-requests", type=int, default=DEFAULT_MAX_REQUESTS)
-    ap.add_argument("--out-dir", type=Path, required=True)
+    ap.add_argument("--out-dir", type=Path)
+    ap.add_argument("--preflight", action="store_true",
+                    help="aws only: build the same client and check the caller through boto3, "
+                         "then exit; no DynamoDB requests, tables need not exist")
     args = ap.parse_args(argv)
+    if args.preflight and args.target != "aws":
+        ap.error("--preflight is for --target aws")
+    if not args.preflight and args.out_dir is None:
+        ap.error("--out-dir is required")
 
     if args.target == "local":
         _isolate_from_aws()
@@ -126,6 +148,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         prefix = args.table_prefix
         store = DynamoDBStore(None, region_name=args.region, table_prefix=prefix, allow_real_aws=True)
+        if args.preflight:
+            method = _verify_caller(args.region)
+            print(f"preflight ok: boto3 credentials resolved (source: {method}); "
+                  "account matches RACEPROOF_AWS_ACCOUNT_ID; not root; no DynamoDB requests made")
+            return 0
         _check_aws_preconditions(store, args.region)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
