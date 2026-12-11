@@ -92,3 +92,34 @@ def test_cli_batch_writes_one_row_per_seed(tmp_path):
 def test_cli_batch_without_out_is_an_error():
     with pytest.raises(SystemExit):
         main(["--seeds", "3"])
+
+
+def test_broke_and_stuck_follow_violated():
+    r = simulate(OUTAGE_SEED)
+    assert (r.broke, r.stuck) == (True, True)
+    t = simulate(TRANSIENT_SEED)
+    assert (t.broke, t.stuck) == (True, False)
+
+
+def test_no_cleanup_control_never_breaks():
+    # Without cleanup no plan is deleted, so I1/I3/I4 are impossible.
+    for seed in range(25):
+        r = simulate(seed, cleanup_keep=None)
+        assert r.cleanup_keep is None
+        assert not r.broke and not r.stuck, seed
+
+
+def test_cleanup_option_does_not_change_scheduling_draws():
+    # Same seed -> same slow Enactor and weight, with or without cleanup.
+    a, b = simulate(8), simulate(8, cleanup_keep=None)
+    assert (a.slow_enactor, a.slow_weight) == (b.slow_enactor, b.slow_weight)
+
+
+def test_cli_csv_has_config_and_outcome_columns(tmp_path):
+    out = tmp_path / "runs.csv"
+    main(["--seeds", "2", "--out", str(out), "--steps", "100", "--no-cleanup"])
+    rows = list(csv.DictReader(out.open()))
+    assert rows[0]["cleanup_keep"] == ""
+    assert rows[0]["endpoints"] == "3" and rows[0]["k"] == "3"
+    assert {r["broke"] for r in rows} <= {"0", "1"}
+    assert {r["stuck"] for r in rows} <= {"0", "1"}

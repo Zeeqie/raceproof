@@ -59,3 +59,11 @@ in this order:
 
 Nothing reads the clock, the global `random` module, or set/hash ordering.
 Replays are exact for a given Python version; CI pins 3.12.
+
+## D7. Report broke and stuck separately, over one "failed" count
+
+Because only a break on the checked endpoint gets stuck (D3, D5). A break on
+any other endpoint can be repaired by the next normal pass, so "broke" (any
+I1 or I3 at some step) and "stuck" (I4) measure different failures: a
+transient outage versus one that needs manual repair. Merging them would
+hide that difference.

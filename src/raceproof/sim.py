@@ -10,6 +10,7 @@ so the same seed always replays the same run, step for step.
 Usage:
   python -m raceproof.sim --seed 7
   python -m raceproof.sim --seeds 1000 --out experiments/e1.csv
+  python -m raceproof.sim --seeds 1000 --no-cleanup --out control.csv
 """
 
 from __future__ import annotations
@@ -51,12 +52,25 @@ class TraceEntry:
 class SimResult:
     seed: int
     steps: int
+    endpoints: int
+    k: int
+    cleanup_keep: int | None
     slow_enactor: str
     slow_weight: float
     first_violation_step: int | None
     first_step_by_invariant: tuple[tuple[str, int], ...]  # in I1..I4 order
     violated: tuple[str, ...]
     trace: tuple[TraceEntry, ...]
+
+    @property
+    def broke(self) -> bool:
+        """Some endpoint resolved to no IPs at some step (I1 or I3)."""
+        return "I1" in self.violated or "I3" in self.violated
+
+    @property
+    def stuck(self) -> bool:
+        """A break outlived k recovery passes (I4)."""
+        return "I4" in self.violated
 
 
 def _planner_actor(planner: Planner) -> Iterator[str]:
@@ -97,8 +111,14 @@ def simulate(
     steps: int = DEFAULT_STEPS,
     endpoints: int = 3,
     k: int = 3,
+    cleanup_keep: int | None = CLEANUP_KEEP,
     fixes: frozenset[str] = frozenset(),
 ) -> SimResult:
+    """Run one seeded simulation.
+
+    cleanup_keep=None disables cleanup for every Enactor (negative control:
+    no plan is ever deleted, so I1/I3 must never fire).
+    """
     if steps < 1 or endpoints < 1:
         raise ValueError("steps and endpoints must be >= 1")
     unknown = sorted(fixes - KNOWN_FIXES)
@@ -122,7 +142,7 @@ def simulate(
     planner = _planner_actor(Planner(store))
     actors = {
         n: _EnactorActor(
-            Enactor(n, store, eps, is_blocked=is_blocked, cleanup_keep=CLEANUP_KEEP)
+            Enactor(n, store, eps, is_blocked=is_blocked, cleanup_keep=cleanup_keep)
         )
         for n in ENACTORS
     }
@@ -159,6 +179,9 @@ def simulate(
     return SimResult(
         seed=seed,
         steps=steps,
+        endpoints=endpoints,
+        k=k,
+        cleanup_keep=cleanup_keep,
         slow_enactor=slow,
         slow_weight=slow_weight,
         first_violation_step=min(first.values()) if first else None,
@@ -171,8 +194,9 @@ def simulate(
 # --- CLI ---
 
 CSV_FIELDS = [
-    "seed", "steps", "slow_enactor", "slow_weight", "first_violation_step",
-    "violated", "first_I1", "first_I2", "first_I3", "first_I4",
+    "seed", "steps", "endpoints", "k", "cleanup_keep", "slow_enactor",
+    "slow_weight", "first_violation_step", "violated", "broke", "stuck",
+    "first_I1", "first_I2", "first_I3", "first_I4",
 ]
 
 
@@ -181,10 +205,15 @@ def _csv_row(r: SimResult) -> dict[str, str]:
     row = {
         "seed": str(r.seed),
         "steps": str(r.steps),
+        "endpoints": str(r.endpoints),
+        "k": str(r.k),
+        "cleanup_keep": "" if r.cleanup_keep is None else str(r.cleanup_keep),
         "slow_enactor": r.slow_enactor,
         "slow_weight": f"{r.slow_weight:.6f}",
         "first_violation_step": "" if r.first_violation_step is None else str(r.first_violation_step),
         "violated": "|".join(r.violated),
+        "broke": str(int(r.broke)),
+        "stuck": str(int(r.stuck)),
     }
     for inv in INVARIANTS:
         row[f"first_{inv}"] = str(firsts[inv]) if inv in firsts else ""
@@ -200,8 +229,10 @@ def write_csv(results: Sequence[SimResult], path: str) -> None:
 
 
 def _print_result(r: SimResult, tail: int) -> None:
+    cleanup = "off" if r.cleanup_keep is None else f"keep={r.cleanup_keep}"
     print(f"seed={r.seed} steps={r.steps} slow={r.slow_enactor} "
-          f"slow_weight={r.slow_weight:.3f}")
+          f"slow_weight={r.slow_weight:.3f} cleanup={cleanup}")
+    print(f"broke={int(r.broke)} stuck={int(r.stuck)}")
     if r.first_violation_step is None:
         print("no invariant violated")
     else:
@@ -222,10 +253,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--steps", type=int, default=DEFAULT_STEPS)
     p.add_argument("--endpoints", type=int, default=3)
     p.add_argument("--k", type=int, default=3)
+    p.add_argument("--no-cleanup", action="store_true",
+                   help="disable cleanup for every Enactor (negative control)")
     p.add_argument("--tail", type=int, default=20, help="trace lines to print")
     args = p.parse_args(argv)
 
-    kw = dict(steps=args.steps, endpoints=args.endpoints, k=args.k)
+    kw = dict(
+        steps=args.steps,
+        endpoints=args.endpoints,
+        k=args.k,
+        cleanup_keep=None if args.no_cleanup else CLEANUP_KEEP,
+    )
     if args.seed is not None:
         _print_result(simulate(args.seed, **kw), args.tail)
         return 0
