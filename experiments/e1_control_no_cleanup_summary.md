@@ -2,12 +2,14 @@
 
 | Run | Value |
 |---|---|
-| CSV sha256 | `f95c350952e2d18352937d113e810c45a15768f23185b4f0e05a48c9201eb5f5` |
+| CSV sha256 | `875d90713305c2e3825458deb8b53edbfebada8ca4d2c864647b6418a99c55fd` |
 | Seeds | 0-999 (1000 runs) |
 | Steps | 600 |
 | Endpoints | 3 |
 | k | 3 |
 | cleanup_keep | none (cleanup off) |
+| Fixes | none (buggy) |
+| keep_newest (Fix B only) | 3 |
 
 | Outcome | Runs | Rate |
 |---|---|---|

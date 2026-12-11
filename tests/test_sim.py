@@ -149,3 +149,17 @@ def test_cli_fixes_flag_and_csv_columns(tmp_path, capsys):
 def test_cli_rejects_unknown_fix():
     with pytest.raises(SystemExit):
         main(["--seed", "1", "--fixes", "Z"])
+
+
+def test_stale_pointer_writes_pinned_for_seed_8():
+    # Observed: the observer counts writes that left an endpoint on a
+    # deleted plan (B: steps 175 and 179, "ep-2=6" and "ep-3=6").
+    counts = {f: simulate(8, fixes=frozenset(f)).stale_pointer_writes for f in ("", "A", "B", "C")}
+    assert counts == {"": 3, "A": 0, "B": 2, "C": 6}
+
+
+def test_keep_newest_option_reaches_result_and_csv(tmp_path):
+    assert simulate(1, fixes=frozenset("B"), keep_newest=1).keep_newest == 1
+    path = tmp_path / "runs.csv"
+    main(["--seeds", "2", "--steps", "100", "--fixes", "B", "--keep-newest", "1", "--out", str(path)])
+    assert {r["keep_newest"] for r in csv.DictReader(path.open())} == {"1"}

@@ -58,6 +58,7 @@ class SimResult:
     k: int
     cleanup_keep: int | None
     fixes: tuple[str, ...]  # sorted, () = buggy mode
+    keep_newest: int  # Fix B only
     slow_enactor: str
     slow_weight: float
     first_violation_step: int | None
@@ -66,6 +67,7 @@ class SimResult:
     rejected_writes: int  # Fix A, summed over Enactors
     skipped_deletes: int  # Fix B, summed over Enactors
     self_heals: int  # Fix C, summed over Enactors
+    stale_pointer_writes: int  # writes that left an endpoint on a deleted plan
     trace: tuple[TraceEntry, ...]
 
     @property
@@ -111,6 +113,22 @@ class _EnactorActor:
         return next(self._pass), completed  # a pass always yields at least once
 
 
+def _left_pointer_to_deleted_plan(store: Store, op: str) -> bool:
+    """Observer only (no store writes, no RNG): did this step's endpoint
+    write leave the endpoint pointing at a plan that no longer exists?
+
+    Matches successful writes: "write ep-2=6" and "write-if-newer ep-2=6 ok".
+    """
+    parts = op.split()
+    if not parts or parts[0] not in ("write", "write-if-newer"):
+        return False
+    if parts[0] == "write-if-newer" and parts[-1] != "ok":
+        return False
+    endpoint = parts[1].split("=")[0]
+    gen = store.get_endpoint(endpoint).active_generation
+    return store.get_plan(gen) is None
+
+
 def simulate(
     seed: int,
     *,
@@ -119,12 +137,14 @@ def simulate(
     k: int = 3,
     cleanup_keep: int | None = CLEANUP_KEEP,
     fixes: frozenset[str] = frozenset(),
+    keep_newest: int = FIX_B_KEEP_NEWEST,
 ) -> SimResult:
     """Run one seeded simulation.
 
     cleanup_keep=None disables cleanup for every Enactor (negative control:
     no plan is ever deleted, so I1/I3 must never fire).
     fixes: subset of {"A", "B", "C"} applied to every Enactor; empty = buggy.
+    keep_newest: Fix B's "never delete the newest N plans"; ignored without B.
     """
     if steps < 1 or endpoints < 1:
         raise ValueError("steps and endpoints must be >= 1")
@@ -154,7 +174,7 @@ def simulate(
                 is_blocked=is_blocked,
                 cleanup_keep=cleanup_keep,
                 fixes=fixes,
-                keep_newest=FIX_B_KEEP_NEWEST,
+                keep_newest=keep_newest,
             )
         )
         for n in ENACTORS
@@ -167,6 +187,7 @@ def simulate(
     recovery_passes = 0  # passes completed since the current breakage began
     first: dict[str, int] = {}
     trace: list[TraceEntry] = []
+    stale_pointer_writes = 0
 
     for i in range(steps):
         name = rng.choices(names, weights)[0]
@@ -177,6 +198,8 @@ def simulate(
             if completed and broken:
                 recovery_passes += 1
         trace.append(TraceEntry(i, name, op))
+        if _left_pointer_to_deleted_plan(store, op):
+            stale_pointer_writes += 1
 
         violations = check(store, eps, [high_water], recovery_passes=recovery_passes, k=k)
         for v in violations:
@@ -197,6 +220,7 @@ def simulate(
         k=k,
         cleanup_keep=cleanup_keep,
         fixes=tuple(sorted(fixes)),
+        keep_newest=keep_newest,
         slow_enactor=slow,
         slow_weight=slow_weight,
         first_violation_step=min(first.values()) if first else None,
@@ -205,6 +229,7 @@ def simulate(
         rejected_writes=sum(e.rejected_writes for e in enactors),
         skipped_deletes=sum(e.skipped_deletes for e in enactors),
         self_heals=sum(e.self_heals for e in enactors),
+        stale_pointer_writes=stale_pointer_writes,
         trace=tuple(trace),
     )
 
@@ -212,10 +237,11 @@ def simulate(
 # --- CLI ---
 
 CSV_FIELDS = [
-    "seed", "steps", "endpoints", "k", "cleanup_keep", "fixes", "slow_enactor",
+    "seed", "steps", "endpoints", "k", "cleanup_keep", "fixes", "keep_newest",
+    "slow_enactor",
     "slow_weight", "first_violation_step", "violated", "broke", "stuck",
     "first_I1", "first_I2", "first_I3", "first_I4",
-    "rejected_writes", "skipped_deletes", "self_heals",
+    "rejected_writes", "skipped_deletes", "self_heals", "stale_pointer_writes",
 ]
 
 
@@ -228,6 +254,7 @@ def _csv_row(r: SimResult) -> dict[str, str]:
         "k": str(r.k),
         "cleanup_keep": "" if r.cleanup_keep is None else str(r.cleanup_keep),
         "fixes": "+".join(r.fixes),
+        "keep_newest": str(r.keep_newest),
         "slow_enactor": r.slow_enactor,
         "slow_weight": f"{r.slow_weight:.6f}",
         "first_violation_step": "" if r.first_violation_step is None else str(r.first_violation_step),
@@ -240,6 +267,7 @@ def _csv_row(r: SimResult) -> dict[str, str]:
     row["rejected_writes"] = str(r.rejected_writes)
     row["skipped_deletes"] = str(r.skipped_deletes)
     row["self_heals"] = str(r.self_heals)
+    row["stale_pointer_writes"] = str(r.stale_pointer_writes)
     return row
 
 
@@ -258,7 +286,7 @@ def _print_result(r: SimResult, tail: int) -> None:
           f"fixes={'+'.join(r.fixes) or 'none'}")
     print(f"broke={int(r.broke)} stuck={int(r.stuck)} "
           f"rejected_writes={r.rejected_writes} skipped_deletes={r.skipped_deletes} "
-          f"self_heals={r.self_heals}")
+          f"self_heals={r.self_heals} stale_pointer_writes={r.stale_pointer_writes}")
     if r.first_violation_step is None:
         print("no invariant violated")
     else:
@@ -294,6 +322,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                    help="disable cleanup for every Enactor (negative control)")
     p.add_argument("--fixes", type=parse_fixes, default=frozenset(),
                    help="comma-separated subset of A,B,C (default: none = buggy)")
+    p.add_argument("--keep-newest", type=int, default=FIX_B_KEEP_NEWEST,
+                   help="Fix B: never delete the newest N plans (default %(default)s)")
     p.add_argument("--tail", type=int, default=20, help="trace lines to print")
     args = p.parse_args(argv)
 
@@ -303,6 +333,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         k=args.k,
         cleanup_keep=None if args.no_cleanup else CLEANUP_KEEP,
         fixes=args.fixes,
+        keep_newest=args.keep_newest,
     )
     if args.seed is not None:
         _print_result(simulate(args.seed, **kw), args.tail)

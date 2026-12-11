@@ -80,6 +80,7 @@ def summarise(path: str | Path) -> str:
         f"| k | {_unique(rows, 'k', 'n/a')} |",
         f"| cleanup_keep | {_unique(rows, 'cleanup_keep', 'none (cleanup off)')} |",
         f"| Fixes | {_unique(rows, 'fixes', 'none (buggy)')} |",
+        f"| keep_newest (Fix B only) | {_unique(rows, 'keep_newest', 'n/a')} |",
         "",
         "| Outcome | Runs | Rate |",
         "|---|---|---|",
