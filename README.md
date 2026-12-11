@@ -276,3 +276,7 @@ impact, fix and lesson: [docs/incidents.md](docs/incidents.md).
 - Compare Fix A with a lease plus fencing-token design under a stalled holder.
 - Check every endpoint in the one-time check, and measure whether the race window shrinks but stays open.
 - Run the demo from a least-privilege role (DynamoDB on two tables only) and pin installs by hash.
+
+## License
+
+License: MIT. See [LICENSE](LICENSE).
