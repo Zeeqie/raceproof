@@ -11,6 +11,11 @@ both on an in-memory store, DynamoDB Local and real DynamoDB.
 > model is built from AWS's public post-event summary. The fixes are this
 > project's own, not AWS's.
 
+![Terminal recording: the simulator replays seed 8 in buggy mode and reports invariants I1, I2, I3 and I4 violated, with endpoint ep-1 stuck on deleted plan 7; the same seed with Fix A reports 16 rejected writes and no invariant violated](docs/demo.gif)
+
+Seed 8 replayed in buggy mode, then with Fix A. This is real `make replay`
+output, recorded from [docs/demo/demo.tape](docs/demo/demo.tape).
+
 ## Problem
 
 Source: AWS's post-event summary,
