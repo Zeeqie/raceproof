@@ -1,7 +1,10 @@
 """Enactor: picks up the latest plan and applies it to each endpoint.
 
-This is the buggy mode, faithful to the postmortem: the "is my plan newer?"
-check happens once, before any write, and is never repeated.
+This is the buggy mode, faithful to the postmortem:
+  - the "is my plan newer?" check happens once, before any write, and is
+    never repeated;
+  - optional cleanup deletes old plans by generation number only, without
+    checking which plan any endpoint currently points at.
 
 Why a generator: the deterministic scheduler must decide who runs next after
 EVERY store operation. So run() is a generator that does one store operation,
@@ -23,20 +26,26 @@ class Enactor:
         store: Store,
         endpoints: Sequence[str],
         is_blocked: Callable[[str], bool] = lambda endpoint: False,
+        cleanup_keep: int | None = None,
     ) -> None:
         """
-        name        -- label for traces ("A", "B", "C")
-        endpoints   -- endpoints this Enactor must update, in order
-        is_blocked  -- injectable fault: True means a write to that endpoint
-                       can't go through right now, so the Enactor must retry
+        name          -- label for traces ("A", "B", "C")
+        endpoints     -- endpoints this Enactor must update, in order
+        is_blocked    -- injectable fault: True means a write to that endpoint
+                         can't go through right now, so the Enactor must retry
+        cleanup_keep  -- None: no cleanup. N: after applying generation G,
+                         delete every plan with generation < G - N
         """
+        if cleanup_keep is not None and cleanup_keep < 0:
+            raise ValueError("cleanup_keep must be >= 0")
         self.name = name
         self._store = store
         self._endpoints = list(endpoints)
         self._is_blocked = is_blocked
+        self._cleanup_keep = cleanup_keep
 
     def run(self) -> Iterator[None]:
-        """One pass: apply the latest plan to every endpoint.
+        """One pass: apply the latest plan to every endpoint, then clean up.
 
         Yields after every store operation, so the scheduler can interleave
         other actors at each of these points.
@@ -64,3 +73,22 @@ class Enactor:
                 yield  # retry later with the SAME generation
             self._store.set_endpoint(endpoint, generation)
             yield
+
+        if self._cleanup_keep is not None:
+            yield from self._cleanup(generation)
+
+    def _cleanup(self, applied_generation: int) -> Iterator[None]:
+        """Delete plans older than applied_generation - cleanup_keep.
+
+        Age is the ONLY criterion. Nothing checks whether an endpoint still
+        points at a plan before deleting it, and the list read below can be
+        stale by the time each delete runs. That is the I3 bug.
+        """
+        assert self._cleanup_keep is not None
+        threshold = applied_generation - self._cleanup_keep
+        generations = self._store.list_generations()
+        yield
+        for g in generations:
+            if g < threshold:
+                self._store.delete_plan(g)  # unconditional delete
+                yield

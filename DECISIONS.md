@@ -14,3 +14,19 @@ Because threads make interleavings depend on the OS scheduler, so a failing
 run can't be replayed. Each actor is a generator that yields after every
 store operation; the scheduler picks who advances next from a seeded RNG.
 Same seed, same interleaving, same result.
+
+## D3. One-time check against the first endpoint over per-endpoint checks
+
+Because that matches the postmortem's single pre-apply check. A per-endpoint
+read-then-write check would narrow the race window but not close it (the
+read can still be stale by the time of the write), and would hide the bug
+being reproduced. The real fix is a check at write time (Fix A).
+
+## D4. Cleanup as an opt-in Enactor step (cleanup_keep) over a separate actor
+
+Because in the postmortem the Enactor that just finished applying a plan is
+the one that runs cleanup, so cleanup is anchored to the generation it just
+applied: delete every plan with generation < applied - cleanup_keep.
+`None` (the default) disables cleanup, so tests of the apply loop alone keep
+their exact step counts. Buggy cleanup deletes by age only and never checks
+which plan an endpoint currently points at; Fix B adds that check.
