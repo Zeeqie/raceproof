@@ -105,3 +105,27 @@ def test_fresh_check_rejects_older_generation():
 
     run_to_end(a)  # A's check sees 3 >= 1 and stops
     assert applied(s) == [3, 3, 3]
+
+
+def test_roll_forward_reads_current_plan_first():
+    s = InMemoryStore()
+    p = Planner(s)
+    p.publish(["10.0.0.1"])
+    run_to_end(Enactor("A", s, EPS).run())
+    p.publish(["10.0.0.2"])
+    steps = run_to_end(Enactor("A", s, EPS).run())
+    assert applied(s) == [2, 2, 2]
+    # read + check + read current plan + 3 writes
+    assert steps == 6
+
+
+def test_missing_current_plan_aborts_without_writing():
+    s = InMemoryStore()
+    p = Planner(s)
+    p.publish(["10.0.0.1"])
+    run_to_end(Enactor("A", s, EPS).run())
+    p.publish(["10.0.0.2"])
+    s.delete_plan(1)  # active plan gone
+    steps = run_to_end(Enactor("A", s, EPS).run())
+    assert applied(s) == [1, 1, 1]  # nothing written
+    assert steps == 3  # read + check + read current plan

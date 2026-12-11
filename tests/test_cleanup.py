@@ -4,6 +4,7 @@ from raceproof.enactor import Enactor
 from raceproof.in_memory import InMemoryStore
 from raceproof.planner import Planner
 from raceproof.resolver import resolve
+from tests.scenarios import full_outage
 
 EPS = ["ep-1", "ep-2", "ep-3"]
 
@@ -83,3 +84,15 @@ def test_full_outage_stale_write_plus_cleanup():
     assert s.get_plan(1) is None
     assert [s.get_endpoint(ep).active_generation for ep in EPS] == [1, 1, 1]
     assert [resolve(s, ep) for ep in EPS] == [(), (), ()]  # OUTAGE
+
+
+def test_after_outage_every_pass_aborts_stuck():
+    """I4: no Enactor can roll forward, even when a newer plan appears."""
+    s, p, _ = full_outage()
+    p.publish(["10.0.0.4"])  # a fresh plan does not help
+    for _ in range(5):
+        for name in ("A", "B", "C"):
+            run_to_end(Enactor(name, s, EPS).run())
+
+    assert [s.get_endpoint(ep).active_generation for ep in EPS] == [1, 1, 1]
+    assert [resolve(s, ep) for ep in EPS] == [(), (), ()]

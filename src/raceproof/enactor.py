@@ -4,7 +4,10 @@ This is the buggy mode, faithful to the postmortem:
   - the "is my plan newer?" check happens once, before any write, and is
     never repeated;
   - optional cleanup deletes old plans by generation number only, without
-    checking which plan any endpoint currently points at.
+    checking which plan any endpoint currently points at;
+  - rolling forward needs the currently active plan, so if that plan is
+    missing the pass aborts without writing. After an outage every pass
+    aborts: the system is stuck until manual repair.
 
 Why a generator: the deterministic scheduler must decide who runs next after
 EVERY store operation. So run() is a generator that does one store operation,
@@ -64,6 +67,14 @@ class Enactor:
         yield
         if generation <= applied:
             return  # already up to date
+
+        # Rolling forward starts from the currently active plan. If cleanup
+        # deleted it, the state is inconsistent and this pass gives up.
+        if applied != 0:
+            current = self._store.get_plan(applied)
+            yield
+            if current is None:
+                return  # stuck: cannot roll forward, nothing written
 
         # USE (time of use): unconditional writes, no re-check.
         # Between the CHECK above and each write below, other Enactors may

@@ -30,3 +30,14 @@ applied: delete every plan with generation < applied - cleanup_keep.
 `None` (the default) disables cleanup, so tests of the apply loop alone keep
 their exact step counts. Buggy cleanup deletes by age only and never checks
 which plan an endpoint currently points at; Fix B adds that check.
+
+## D5. Enactor aborts when its current plan is missing, over silently rolling forward
+
+Because the postmortem says the inconsistent state blocked every Enactor
+until an operator repaired it. To model that, an Enactor whose one-time
+check passed reads the endpoint's current plan before writing (it rolls
+forward from it). If that plan was deleted, the pass aborts with no write.
+After the outage, every later pass aborts, so I4 (self-recovery) is violated
+the same way it was in production. Without this step the model would
+self-heal by accident and hide I4. Fix C will add the self-heal: when the
+current plan is missing, apply the latest plan instead of giving up.
