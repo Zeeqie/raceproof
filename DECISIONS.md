@@ -174,3 +174,27 @@ number of plans kept. Alternatives:
 | Single-partition Query on a sort key | items in one partition | Puts every plan in one partition (hot key); a schema built for a demo |
 
 If plan counts grew large, the Query layout would be the first change.
+
+## D12. E4 runs the slow Enactor two ways ("all" and "after-check"), over one delay model
+
+The threaded runner (`src/raceproof/threaded.py`) sleeps after every store
+operation, and one Enactor sleeps much longer. Where that slowness falls
+decides whether the race can happen at all:
+
+- **all**: slow after every operation, including between "read latest" and
+  the one-time check. By the time the slow Enactor checks, the fast ones
+  have usually moved the first endpoint past its generation, so the check
+  correctly stops it and it writes nothing.
+- **after-check**: normal speed up to and including the check, slow from
+  the check to the end of the pass. The check passes, then the writes come
+  much later. This is the postmortem's shape: Enactor A was slow while
+  applying, retrying endpoints, not while deciding.
+
+A pilot of 3 buggy runs per model (scratch script, not committed, used only
+to pick the design and N) broke 0 of 3 with "all" and 4 of 4 with
+"after-check". Reporting only "after-check" would hide that the bug needs
+the delay to land inside the check-to-use window; reporting only "all"
+would say the bug barely exists. E4 therefore runs buggy mode under both
+and the fixes under "after-check", the model where the bug actually fires.
+The simulator (E1/E2) does not need this choice: its scheduler can pause
+any actor between any two operations.

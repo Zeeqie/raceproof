@@ -8,7 +8,7 @@ ENDPOINTS := 3
 K         := 3
 SIM       := $(PY) -m raceproof.sim --seeds $(SEEDS) --steps $(STEPS) --endpoints $(ENDPOINTS) --k $(K)
 
-.PHONY: test e1 e2 regen-check replay ddb-up ddb-down test-ddb
+.PHONY: test e1 e2 e4 e4-summary regen-check replay ddb-up ddb-down test-ddb
 
 $(PY):
 	$(PYTHON) -m venv $(VENV)
@@ -67,4 +67,18 @@ ddb-down:
 
 # Store contract tests against DynamoDB Local; fails (not skips) if it is down.
 test-ddb: $(PY)
-	RACEPROOF_REQUIRE_DDB=1 RACEPROOF_DDB_ENDPOINT=$(DDB_ENDPOINT) $(PY) -m pytest -q tests/test_store_contract.py
+	RACEPROOF_REQUIRE_DDB=1 RACEPROOF_DDB_ENDPOINT=$(DDB_ENDPOINT) $(PY) -m pytest -q tests/test_store_contract.py tests/test_threaded.py
+
+# E4 (real backend) + E5 (cost of the fix) on DynamoDB Local: E4_RUNS runs
+# per config, E4_DURATION seconds each, fresh tables per run. Needs
+# `make ddb-up`. NOT reproducible run by run (real threads, see
+# src/raceproof/threaded.py); the summary is reproducible from the raw files.
+E4_RUNS     ?= 40
+E4_DURATION ?= 3
+
+e4: $(PY)
+	$(PY) scripts/e4.py --runs $(E4_RUNS) --duration $(E4_DURATION) --endpoint $(DDB_ENDPOINT) --out-dir experiments/e4
+	$(MAKE) e4-summary
+
+e4-summary: $(PY)
+	$(PY) scripts/e4_summary.py experiments/e4 --out experiments/e4/summary.md

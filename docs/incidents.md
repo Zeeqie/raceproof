@@ -87,7 +87,9 @@ right after `make ddb-up`. No numbers were produced against DynamoDB yet.
 
 **Fix.** Readiness means the server returned an HTTP response (any status;
 a bare POST gets 400). A dropped connection means not ready; retry every
-0.5 s up to 60 s.
+0.5 s up to 60 s. The check lives in `raceproof.ddb_local.is_ready` and
+is shared by `make ddb-up` (`scripts/wait_for_ddb.py`), the contract-test
+fixture (which had the same port-only check, deciding skip vs run) and E4.
 
 **Lesson.** A readiness check must exercise the same path the user takes,
 not a cheaper proxy for it.

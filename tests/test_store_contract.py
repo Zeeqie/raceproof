@@ -2,59 +2,18 @@
 
 DynamoDB runs against DynamoDB Local only. If it is not reachable these
 tests are skipped with a reason; with RACEPROOF_REQUIRE_DDB=1 (make
-test-ddb) they fail instead. Credentials are dummies set in the fixture;
-~/.aws is never read.
+test-ddb) they fail instead. The DynamoDB fixtures and the dummy-credential
+environment live in tests/conftest.py; ~/.aws is never read.
 """
 
 from __future__ import annotations
-
-import os
-import socket
-import uuid
-from urllib.parse import urlparse
 
 import pytest
 
 from raceproof.in_memory import InMemoryStore
 from raceproof.store import Plan
 
-DDB_ENDPOINT = os.environ.get("RACEPROOF_DDB_ENDPOINT", "http://127.0.0.1:8000")
-REQUIRE_DDB = os.environ.get("RACEPROOF_REQUIRE_DDB") == "1"
 EPS = ["ep-1", "ep-2", "ep-3"]
-
-
-@pytest.fixture(autouse=True)
-def isolated_aws_env(monkeypatch, tmp_path):
-    """Dummy credentials and region; point config files at nothing."""
-    for var in ("AWS_PROFILE", "AWS_SESSION_TOKEN", "AWS_DEFAULT_PROFILE"):
-        monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "dummy")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "dummy")
-    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
-    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "no-config"))
-    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "no-credentials"))
-    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
-
-
-def _unavailable(reason: str):
-    if REQUIRE_DDB:
-        pytest.fail(f"DynamoDB Local required (RACEPROOF_REQUIRE_DDB=1): {reason}")
-    pytest.skip(f"DynamoDB Local not available ({reason}); run `make ddb-up`")
-
-
-def _ddb_store():
-    try:
-        from raceproof.dynamodb import DynamoDBStore
-    except ImportError as e:
-        _unavailable(f"boto3 not installed: {e}")
-    u = urlparse(DDB_ENDPOINT)
-    try:
-        socket.create_connection((u.hostname, u.port), timeout=0.5).close()
-    except OSError as e:
-        _unavailable(f"{DDB_ENDPOINT} unreachable: {e}")
-    s = DynamoDBStore(DDB_ENDPOINT, table_prefix=f"t-{uuid.uuid4().hex[:12]}")
-    s.create_tables()
-    return s
 
 
 @pytest.fixture(params=["memory", "dynamodb"])
@@ -62,11 +21,7 @@ def store(request):
     if request.param == "memory":
         yield InMemoryStore()
         return
-    s = _ddb_store()
-    try:
-        yield s
-    finally:
-        s.delete_tables()
+    yield request.getfixturevalue("ddb_store")  # tests/conftest.py
 
 
 def plan(g: int) -> Plan:
@@ -189,15 +144,6 @@ def test_delete_if_unused_tolerates_duplicate_endpoints(store):
 
 
 # --- DynamoDB only: transaction size limit (D8) ---
-
-
-@pytest.fixture
-def ddb_store():
-    s = _ddb_store()
-    try:
-        yield s
-    finally:
-        s.delete_tables()
 
 
 def test_ddb_conditional_delete_accepts_99_endpoints(ddb_store):

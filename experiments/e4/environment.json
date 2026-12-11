@@ -1,0 +1,44 @@
+{
+  "date_utc": "2026-12-11T09:08:07Z",
+  "os": "macOS-26.5-arm64-arm-64bit",
+  "machine": "arm64",
+  "cpu": "Apple M1",
+  "cpu_count": 8,
+  "python": "3.12.15",
+  "boto3": "1.44.23",
+  "botocore": "1.44.23",
+  "dynamodb_local_image": "amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86",
+  "docker_server": "29.7.2",
+  "endpoint": "http://127.0.0.1:8000",
+  "runs_per_config": 40,
+  "configs": [
+    "none/all",
+    "none/after-check",
+    "A/after-check",
+    "A+B/after-check"
+  ],
+  "threaded_config": {
+    "duration_s": 3.0,
+    "endpoints": 3,
+    "cleanup_keep": 1,
+    "keep_newest": 3,
+    "planner_interval_ms": [
+      10.0,
+      30.0
+    ],
+    "normal_delay_ms": [
+      1.0,
+      5.0
+    ],
+    "slow_delay_ms": [
+      50.0,
+      150.0
+    ],
+    "slow_jitter": [
+      0.5,
+      1.5
+    ],
+    "block_probability": 0.1,
+    "monitor_interval_ms": 2.0
+  }
+}

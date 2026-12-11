@@ -1,8 +1,10 @@
 # Experiments
 
-All raw data in this folder is produced by `make` targets and is
-byte-for-byte reproducible: running a target twice gives identical files
-(same sha256). Every number in the tables below is script output, copied
+All raw data in this folder is produced by `make` targets. E1, E2 and the
+regeneration check are byte-for-byte reproducible: running a target twice
+gives identical files (same sha256). E4/E5 are not: they run real threads
+against DynamoDB Local, so a rerun gives different raw numbers; only their
+summary is reproducible from the committed raw files (`make e4-summary`). Every number in the tables below is script output, copied
 verbatim from the generated `*_summary.md`, `regeneration_check.md` and
 `e2/ablation.md` files.
 
@@ -214,6 +216,159 @@ Seeds 0-999 (1000 runs per config), steps 600, endpoints 3, k 3, cleanup_keep 1.
   passes and recovered later. I4
   measures "not recovered within 3 passes"; broken-at-end measures "still
   broken when the run stopped".
+
+## E4 (real backend) and E5 (cost of the fix), DynamoDB Local
+
+### Method
+
+| Item | Value |
+|---|---|
+| Command | `make ddb-up && make e4 && make ddb-down` (local Docker only, no AWS account) |
+| Backend | `DynamoDBStore` on DynamoDB Local, image pinned by digest in `docker-compose.yml`; fresh tables per run |
+| Runner | `src/raceproof/threaded.py`: the same `Planner` and `Enactor` code as the simulator, on real threads: 1 planner, 3 Enactors, 1 monitor |
+| Run length | 3 s per run (`E4_DURATION`) |
+| Runs | 40 per config (`E4_RUNS`), seeds 0-39, configs interleaved per seed |
+| Why 40 | a pilot run (scratch script, not committed) took about 3.05 s; 4 configs x 40 runs x ~3.1 s is about 8.5 min, inside a 10 min budget |
+| Configs | buggy with the slow Enactor slow on every op (`none/all`); buggy, Fix A and Fix A+B with it slow only from its one-time check on (`after-check`), see DECISIONS.md D12 |
+| Delays | planner 10-30 ms between plans; normal Enactor 1-5 ms after each op; slow Enactor base 50-150 ms per run, x0.5-1.5 per op; blocked-write probability 0.1; `cleanup_keep=1`, Fix B keep-newest 3 (same as the simulator) |
+| Seed | fixes the slow Enactor, its delay and every delay and blocked-write draw (one `Random` per thread); logged per run |
+| Raw data | `e4/runs.csv` (one row per run), `e4/latency.csv.gz` (one row per timed call), `e4/environment.json` |
+| Tables | `scripts/e4_summary.py experiments/e4`, copied verbatim below from `e4/summary.md` |
+
+### Detection
+
+A monitor thread runs `check()` in a loop with a 2 ms pause; one sample is
+15 consistent reads for 3 endpoints, so the real gap between samples is
+longer (measured, in the table). `check()` reads an
+endpoint and its plan in separate requests while other threads write, so a
+break it reports is confirmed by re-reading: endpoint (g), plan g missing,
+endpoint still g. Flags that fail the re-read are counted as "unconfirmed
+samples" and not as breaks. After all threads join, a final `check()` runs
+with nothing else writing, so `broken at end` is exact.
+
+### Limits
+
+- **Not reproducible run by run.** The seed fixes delays, not the
+  interleaving: the OS scheduler and DynamoDB Local decide that. Compare
+  configs as rates over 40 runs, not seed against seed.
+- **"broke" is a lower bound.** A break shorter than the gap between
+  samples can be missed. A break still present at the end is counted even
+  if no sample saw it.
+- **I4 is not measured here**; `broken at end` is the closest measure.
+- **Latency is DynamoDB Local's, not AWS's.** DynamoDB Local is a Java
+  process in a Docker VM on one laptop: no network, no replication, no
+  service-side throttling. The absolute numbers say nothing about real
+  DynamoDB; only the comparison within this setup is meaningful. Calls
+  are timed as the caller sees them (request, response, and for a failed
+  condition botocore raising the exception), while four other threads use
+  the same server.
+- **E5 compares different runs.** Unconditional calls come from buggy runs,
+  conditional ones from Fix A and A+B runs; load differs between them.
+
+### Results
+
+Raw data: [e4/](e4/). Output of `make e4-summary` ([e4/summary.md](e4/summary.md)):
+
+### E4/E5 environment
+
+| Item | Value |
+|---|---|
+| date_utc | `2026-12-11T09:08:07Z` |
+| os | `macOS-26.5-arm64-arm-64bit` |
+| machine | `arm64` |
+| cpu | `Apple M1` |
+| cpu_count | `8` |
+| python | `3.12.15` |
+| boto3 | `1.44.23` |
+| botocore | `1.44.23` |
+| dynamodb_local_image | `amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86` |
+| docker_server | `29.7.2` |
+| endpoint | `http://127.0.0.1:8000` |
+| runs_per_config | `40` |
+| duration_s | `3.0` |
+| endpoints | `3` |
+| cleanup_keep | `1` |
+| keep_newest | `3` |
+| planner_interval_ms | `[10.0, 30.0]` |
+| normal_delay_ms | `[1.0, 5.0]` |
+| slow_delay_ms | `[50.0, 150.0]` |
+| slow_jitter | `[0.5, 1.5]` |
+| block_probability | `0.1` |
+| monitor_interval_ms | `2.0` |
+
+### E4 (real backend): per config
+
+| Config | runs | broke | broken at end | I2 | runs with unconfirmed samples | first break s (median) | samples/run (mean) | sample gap ms (mean) | plans/run (mean) | passes/run (mean) | rejected writes/run (mean) | skipped deletes/run (mean) | wall s/run (mean) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| none/all | 40 | 0/40 | 0/40 | 13/40 | 0/40 | - | 144.5 | 20.9 | 124.1 | 150.9 | 0.0 | 0.0 | 3.01 |
+| none/after-check | 40 | 37/40 | 29/40 | 39/40 | 11/40 | 0.19 | 132.0 | 23.0 | 123.5 | 287.6 | 0.0 | 0.0 | 3.01 |
+| A/after-check | 40 | 0/40 | 0/40 | 0/40 | 0/40 | - | 144.9 | 20.8 | 124.0 | 188.1 | 24.9 | 0.0 | 3.01 |
+| A+B/after-check | 40 | 0/40 | 0/40 | 0/40 | 0/40 | - | 139.9 | 21.5 | 123.7 | 175.6 | 20.7 | 0.0 | 3.01 |
+
+### E5 (cost of the fix)
+
+#### Latency per call (ms), DynamoDB Local
+
+| Operation | outcome | calls | mean | p50 | p95 | from configs |
+|---|---|---|---|---|---|---|
+| set_endpoint | done | 21749 | 1.71 | 1.56 | 3.00 | none/all, none/after-check |
+| set_endpoint_if_newer | ok | 27317 | 1.82 | 1.66 | 3.12 | A/after-check, A+B/after-check |
+| set_endpoint_if_newer | rejected | 1823 | 1.89 | 1.72 | 3.23 | A/after-check, A+B/after-check |
+| set_endpoint_if_newer | all | 29140 | 1.83 | 1.67 | 3.13 | A/after-check, A+B/after-check |
+| delete_plan | done | 14989 | 1.74 | 1.58 | 3.01 | none/all, none/after-check, A/after-check |
+| delete_plan_if_unused | ok | 4934 | 3.29 | 3.14 | 4.50 | A+B/after-check |
+
+#### Extra latency of the conditional operation (all outcomes)
+
+| Fix | unconditional | conditional | mean diff ms | p50 diff ms | p95 diff ms |
+|---|---|---|---|---|---|
+| Fix A write | set_endpoint | set_endpoint_if_newer | 0.12 | 0.11 | 0.12 |
+| Fix B delete | delete_plan | delete_plan_if_unused | 1.55 | 1.55 | 1.49 |
+
+#### Rejections (Fix A) and skipped deletes (Fix B)
+
+| Config | conditional writes | rejected | rejected % | conditional deletes | skipped | skipped % |
+|---|---|---|---|---|---|---|
+| A/after-check | 14783 | 996 | 6.7 | 0 | 0 | - |
+| A+B/after-check | 14357 | 827 | 5.8 | 4934 | 0 | 0.0 |
+
+### Interpretation (from the tables only)
+
+- **The race reproduces on a real backend, but only when the delay is in
+  the check-to-use window.** Buggy with the slow Enactor slow from its check
+  on: 37/40 runs broke (an endpoint pointed at a deleted plan), 29/40 were
+  still broken at the end. Slow on every op: 0/40 broke. Same code, same
+  seeds; only where the delay falls differs (D12).
+- **Fix A: 0/40 broke, 0/40 I2, with and without Fix B**, against 37/40
+  without it under the same delay model.
+- **Cost of Fix A: a 0.12 ms higher mean write** (p50 +0.11 ms) on
+  DynamoDB Local, and 6.7% of conditional writes rejected (5.8% with B).
+  A rejection ends the pass, so those passes do no further writes.
+- **Cost of Fix B: about twice the delete latency** (+1.55 ms mean,
+  p50 3.14 vs 1.58 ms): a transaction with one condition check per endpoint
+  against a single delete.
+
+Surprises, flagged and not explained away:
+
+- **Fix B never refused a delete** (0 of 4934 skipped). With Fix A on, no
+  plan in use was ever old enough to be cleaned up, the same as in the
+  simulator's E2 (B on top of A was never triggered). Here B costs latency
+  and prevented nothing.
+- **Buggy, slow on every op: 13/40 runs had an endpoint's generation go
+  backwards (I2) yet 0 broke.** The stale write happened, but the plan it
+  pointed at was not deleted while it was active. I2 alone is not an
+  outage.
+- **8 of the 37 buggy after-check runs that broke had recovered by the
+  end**, so not every break here is permanent. The simulator shows the same
+  pattern (E2 no fix: 873 broke, 541 broken at end). Which pass repaired
+  them was not traced per run.
+- **Buggy after-check runs completed about 1.5 to 1.9 times as many passes**
+  as the other configs (287.6 per run). A run that is stuck aborts each pass
+  after three reads, so passes are short. Passes per run is not a measure
+  of useful work.
+- **The re-read mattered only in buggy after-check runs**: 11/40 had at
+  least one sample where `check()` flagged a break that the re-read did
+  not confirm. No run's break was found only by the final check.
 
 ## Regeneration check
 
