@@ -1,0 +1,21 @@
+[project]
+name = "raceproof"
+version = "0.1.0"
+description = "Deterministic simulation and fixes for a DNS plan/enactor race condition"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "hypothesis>=6"]
+aws = ["boto3>=1.34"]
+charts = ["matplotlib>=3.8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
