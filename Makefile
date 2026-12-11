@@ -12,7 +12,7 @@ SIM       := $(PY) -m raceproof.sim --seeds $(SEEDS) --steps $(STEPS) --endpoint
 
 $(PY):
 	$(PYTHON) -m venv $(VENV)
-	$(PY) -m pip install -q -e '.[dev,aws]'
+	$(PY) -m pip install -q -e '.[dev,aws]' -c constraints.txt
 
 test: $(PY)
 	$(PY) -m pytest -q

@@ -198,3 +198,48 @@ would say the bug barely exists. E4 therefore runs buggy mode under both
 and the fixes under "after-check", the model where the bug actually fires.
 The simulator (E1/E2) does not need this choice: its scheduler can pause
 any actor between any two operations.
+
+## D13. CI: three jobs, everything pinned, results re-derived on every push, over running tests only
+
+`.github/workflows/ci.yml` runs on every push and pull request with
+`permissions: contents: read` and no secrets or cloud credentials.
+
+| Job | What it proves |
+|---|---|
+| sim | tests pass; `make e1 e2 e4-summary` regenerates the committed results byte for byte (`git diff --exit-code`, plus no untracked files) |
+| ddb | the store contract and the threaded Fix A test pass on DynamoDB Local (`make test-ddb`: fail, not skip) |
+| security | no known vulnerability in any pinned dependency (pip-audit); no secret anywhere in git history (gitleaks) |
+
+Choices:
+
+- **Results are re-derived, not just tested.** Every number in the
+  experiments README comes from the committed CSVs; regenerating them on a
+  clean runner and diffing catches a code change that silently moves a
+  result. E4's raw data cannot be regenerated (real threads), so CI rebuilds
+  only its summary.
+- **Exact Python patch version (3.12.15)**, the one the CSVs were made with.
+  Python only guarantees that `random.seed()` and `random()` give the same
+  sequence across versions; other methods the simulator uses (`choice`,
+  `choices`, `uniform`) may change between releases. Patch releases are not
+  expected to change them, but the check compares bytes, so pinning removes
+  the doubt. A
+  later bump is a deliberate change: rerun, regenerate, commit.
+- **Pinned by content, not name.** Actions by full commit SHA (tag in a
+  comment, resolved from the action's own repo); images by digest; Python
+  packages by `==` in `pyproject.toml` plus `constraints.txt` for the
+  transitive ones. A moved tag or a republished image cannot change what CI
+  runs. Cost: updates are manual.
+- **Same DynamoDB Local image in CI and locally.** The service container
+  uses the digest from `docker-compose.yml`, and a step fails if the two
+  differ. Bound to 127.0.0.1; readiness is the shared HTTP check (INC-3).
+- **gitleaks as a pinned container, not the gitleaks GitHub Action.** The
+  same image digest runs locally and in CI. It runs as the runner's uid so
+  git accepts the checkout, and the step fails unless gitleaks reports
+  scanning every commit, so a git error cannot pass as "no leaks".
+- **pip-audit on `constraints.txt` with `--no-deps`**: audits exactly the
+  pinned set, no resolution. Its own install is pinned at the top level only.
+- **`persist-credentials: false`** on checkout: the job token is not left in
+  `.git/config` for later steps (including the gitleaks container) to read.
+
+Both scanners and actionlint are free and open source; GitHub-hosted
+runners are free for public repositories.

@@ -1,0 +1,105 @@
+# CI: simulator + reproducibility, DynamoDB Local, dependency and secret scans.
+# No secrets, no cloud credentials. Design: DECISIONS.md D13.
+# Every action is pinned by full commit SHA (tag in the trailing comment);
+# every container image by digest.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # Exact patch version: the committed E1/E2 CSVs were generated with it and
+  # CI checks them byte for byte (D6, D13).
+  PYTHON_VERSION: "3.12.15"
+
+jobs:
+  sim:
+    name: simulator + reproducibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Tests (DynamoDB tests skip here; the ddb job runs them)
+        run: make test PYTHON=python
+      - name: Regenerate E1 and E2 (1000 seeds per config)
+        run: make e1 e2 PYTHON=python
+      - name: Regenerate the E4/E5 summary from the committed raw data
+        run: make e4-summary PYTHON=python
+      - name: Generated files must match the committed ones byte for byte
+        run: |
+          git diff --exit-code --stat -- experiments/
+          untracked="$(git status --porcelain --untracked-files=all -- experiments/)"
+          if [ -n "$untracked" ]; then echo "$untracked"; exit 1; fi
+
+  ddb:
+    name: DynamoDB Local contract tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      dynamodb:
+        # Same digest as docker-compose.yml (checked below). The image's
+        # default command is `-jar DynamoDBLocal.jar -inMemory`, as in compose.
+        image: amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+        ports:
+          - 127.0.0.1:8000:8000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Service image digest matches docker-compose.yml
+        run: |
+          digest="$(grep -oE 'amazon/dynamodb-local@sha256:[0-9a-f]{64}' docker-compose.yml)"
+          test -n "$digest"
+          grep -qF "image: $digest" .github/workflows/ci.yml
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install
+        run: make .venv/bin/python PYTHON=python
+      - name: Wait until DynamoDB Local answers HTTP (shared check, INC-3)
+        run: .venv/bin/python scripts/wait_for_ddb.py http://127.0.0.1:8000 60
+      - name: Contract + threaded tests (fail, not skip, if DynamoDB is down)
+        run: make test-ddb PYTHON=python
+
+  security:
+    name: dependency + secret scans
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history for the secret scan
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: pip-audit on every pinned dependency (constraints.txt)
+        run: |
+          python -m venv /tmp/audit
+          /tmp/audit/bin/pip install -q pip-audit==2.10.1
+          /tmp/audit/bin/pip-audit -r constraints.txt --no-deps --disable-pip
+      - name: gitleaks over the full git history
+        run: |
+          # ghcr.io/gitleaks/gitleaks:v8.30.1 (multi-arch index digest).
+          # Runs as the runner's uid so git accepts the checkout; then checks
+          # that every commit was scanned, so a git error cannot pass as clean.
+          set +e
+          out="$(docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git /repo --redact --verbose --no-color --exit-code 1 2>&1)"
+          status=$?
+          set -e
+          echo "$out"
+          test "$status" -eq 0
+          expected="$(git rev-list --all --count)"
+          echo "$out" | grep -q " $expected commits scanned" \
+            || { echo "gitleaks did not report scanning all $expected commits"; exit 1; }
