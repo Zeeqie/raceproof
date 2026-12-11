@@ -67,3 +67,64 @@ any other endpoint can be repaired by the next normal pass, so "broke" (any
 I1 or I3 at some step) and "stuck" (I4) measure different failures: a
 transient outage versus one that needs manual repair. Merging them would
 hide that difference.
+
+## D8. Conditional write + conditional delete in the store, over a lock around apply and cleanup
+
+**Fix A: compare-and-set at write time.** `set_endpoint_if_newer(ep, g)`
+writes only if the endpoint's current generation is lower than `g`, and the
+store checks this in the same operation as the write. The one-time check at
+the start of a pass can go stale; a check inside the write cannot. A
+rejected write ends the pass, and the pass skips cleanup, because a newer
+plan has already won. In DynamoDB this is an `UpdateItem` with a
+`ConditionExpression` (`attribute_not_exists(generation) OR generation <
+:g`); a rejection surfaces as `ConditionalCheckFailedException`.
+
+**Fix B: conditional delete, plus keep the newest N.**
+`delete_plan_if_unused(g, endpoints)` deletes plan `g` only if no listed
+endpoint points at it, checked in the same operation as the delete. Cleanup
+also never deletes the newest `keep_newest` (3 in the simulator) plans it
+listed. In DynamoDB this needs `TransactWriteItems`: one `ConditionCheck`
+per endpoint item plus the `Delete` of the plan item, all-or-nothing. The
+per-endpoint condition must be `attribute_not_exists(generation) OR
+generation <> :g`: a comparison on a missing attribute (or a missing item)
+evaluates to false, so a bare `generation <> :g` on a never-applied
+endpoint would cancel every delete. A transaction holds at most 100
+actions (check the current limit when implementing), so one conditional
+delete covers at most 99 endpoints; more would need sharding or a
+reference count on the plan.
+Transactions also cost about twice the write capacity of plain writes.
+
+**Fix B alone is not enough.** It only protects plans that are in use at
+the moment of the delete. A stale writer can still point an endpoint at a
+plan that was deleted earlier while unused ("write after delete"). Seed 8
+with Fix B only shows exactly this. Fix A closes that path, because a stale
+generation is always lower than what the endpoint already has.
+
+**Why not a lock.** A lock does not remove the stale actor; it only makes
+it wait. The failing Enactor in the postmortem was slow, which is exactly a
+stalled lock holder. With a plain lock, everyone else blocks behind it.
+With a lease, the lease expires, someone else proceeds, and the stalled
+holder wakes up still believing it holds the lock and writes anyway. The
+standard repair is a fencing token: a number that only goes up, checked by
+the storage on every write. The plan generation already is that token, and
+Fix A is the storage-side check, so the lock would add a dependency and
+serialise all Enactors without adding safety.
+
+## D9. Fix C: self-heal when the current plan is missing, over waiting for an operator
+
+When the endpoint's current plan is missing, the Enactor carries on with
+the generation it read at the start of the pass instead of aborting (the
+stuck state modelled in D5). This does not prevent an outage; it is meant
+to end one. The heal is not guaranteed on the first attempt: if the
+Enactor is slow, the generation it read at the start may itself have been
+deleted by the time it writes, so the heal can leave the endpoint pointing
+at a missing plan again. The next pass retries with a newer read. Heals are
+therefore bounded by retries, not guaranteed per attempt; E2 measures how
+often this happens. With Fix A on, the healing writes are still
+compare-and-set.
+
+The trigger reads the first endpoint's generation and then its plan, so it
+can fire on a stale read: the endpoint has already moved on and the old plan
+was deleted safely. The heal is then harmless (with Fix A its writes are
+rejected), but it means the `self_heals` counter counts heal attempts, not
+outages repaired.

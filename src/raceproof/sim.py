@@ -11,6 +11,7 @@ Usage:
   python -m raceproof.sim --seed 7
   python -m raceproof.sim --seeds 1000 --out experiments/e1.csv
   python -m raceproof.sim --seeds 1000 --no-cleanup --out control.csv
+  python -m raceproof.sim --seed 8 --fixes A,B,C
 """
 
 from __future__ import annotations
@@ -23,20 +24,21 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 from raceproof.checker import applied_generations, check
-from raceproof.enactor import Enactor
+from raceproof.enactor import ALL_FIXES, Enactor
 from raceproof.in_memory import InMemoryStore
 from raceproof.planner import Planner
 from raceproof.store import Store
 
 ENACTORS = ("A", "B", "C")
 INVARIANTS = ("I1", "I2", "I3", "I4")
-KNOWN_FIXES: frozenset[str] = frozenset()  # Fix A/B/C flags arrive later
+KNOWN_FIXES = ALL_FIXES
 
 PLANNER_WEIGHT = 0.3
 NORMAL_WEIGHT = 1.0
 SLOW_WEIGHT_RANGE = (0.02, 0.2)
 BLOCK_PROBABILITY = 0.1
 CLEANUP_KEEP = 1
+FIX_B_KEEP_NEWEST = 3
 
 DEFAULT_STEPS = 600
 
@@ -55,11 +57,15 @@ class SimResult:
     endpoints: int
     k: int
     cleanup_keep: int | None
+    fixes: tuple[str, ...]  # sorted, () = buggy mode
     slow_enactor: str
     slow_weight: float
     first_violation_step: int | None
     first_step_by_invariant: tuple[tuple[str, int], ...]  # in I1..I4 order
     violated: tuple[str, ...]
+    rejected_writes: int  # Fix A, summed over Enactors
+    skipped_deletes: int  # Fix B, summed over Enactors
+    self_heals: int  # Fix C, summed over Enactors
     trace: tuple[TraceEntry, ...]
 
     @property
@@ -85,7 +91,7 @@ class _EnactorActor:
     """Runs an Enactor's passes back to back, forever."""
 
     def __init__(self, enactor: Enactor) -> None:
-        self._enactor = enactor
+        self.enactor = enactor
         self._pass: Iterator[str] | None = None
 
     def step(self) -> tuple[str, bool]:
@@ -101,7 +107,7 @@ class _EnactorActor:
             if op is not None:
                 return op, False
             completed = True
-        self._pass = self._enactor.run()
+        self._pass = self.enactor.run()
         return next(self._pass), completed  # a pass always yields at least once
 
 
@@ -118,6 +124,7 @@ def simulate(
 
     cleanup_keep=None disables cleanup for every Enactor (negative control:
     no plan is ever deleted, so I1/I3 must never fire).
+    fixes: subset of {"A", "B", "C"} applied to every Enactor; empty = buggy.
     """
     if steps < 1 or endpoints < 1:
         raise ValueError("steps and endpoints must be >= 1")
@@ -142,7 +149,13 @@ def simulate(
     planner = _planner_actor(Planner(store))
     actors = {
         n: _EnactorActor(
-            Enactor(n, store, eps, is_blocked=is_blocked, cleanup_keep=cleanup_keep)
+            Enactor(
+                n, store, eps,
+                is_blocked=is_blocked,
+                cleanup_keep=cleanup_keep,
+                fixes=fixes,
+                keep_newest=FIX_B_KEEP_NEWEST,
+            )
         )
         for n in ENACTORS
     }
@@ -176,17 +189,22 @@ def simulate(
             high_water[ep] = max(high_water[ep], g)
 
     by_inv = tuple((inv, first[inv]) for inv in INVARIANTS if inv in first)
+    enactors = [a.enactor for a in actors.values()]
     return SimResult(
         seed=seed,
         steps=steps,
         endpoints=endpoints,
         k=k,
         cleanup_keep=cleanup_keep,
+        fixes=tuple(sorted(fixes)),
         slow_enactor=slow,
         slow_weight=slow_weight,
         first_violation_step=min(first.values()) if first else None,
         first_step_by_invariant=by_inv,
         violated=tuple(inv for inv, _ in by_inv),
+        rejected_writes=sum(e.rejected_writes for e in enactors),
+        skipped_deletes=sum(e.skipped_deletes for e in enactors),
+        self_heals=sum(e.self_heals for e in enactors),
         trace=tuple(trace),
     )
 
@@ -194,9 +212,10 @@ def simulate(
 # --- CLI ---
 
 CSV_FIELDS = [
-    "seed", "steps", "endpoints", "k", "cleanup_keep", "slow_enactor",
+    "seed", "steps", "endpoints", "k", "cleanup_keep", "fixes", "slow_enactor",
     "slow_weight", "first_violation_step", "violated", "broke", "stuck",
     "first_I1", "first_I2", "first_I3", "first_I4",
+    "rejected_writes", "skipped_deletes", "self_heals",
 ]
 
 
@@ -208,6 +227,7 @@ def _csv_row(r: SimResult) -> dict[str, str]:
         "endpoints": str(r.endpoints),
         "k": str(r.k),
         "cleanup_keep": "" if r.cleanup_keep is None else str(r.cleanup_keep),
+        "fixes": "+".join(r.fixes),
         "slow_enactor": r.slow_enactor,
         "slow_weight": f"{r.slow_weight:.6f}",
         "first_violation_step": "" if r.first_violation_step is None else str(r.first_violation_step),
@@ -217,6 +237,9 @@ def _csv_row(r: SimResult) -> dict[str, str]:
     }
     for inv in INVARIANTS:
         row[f"first_{inv}"] = str(firsts[inv]) if inv in firsts else ""
+    row["rejected_writes"] = str(r.rejected_writes)
+    row["skipped_deletes"] = str(r.skipped_deletes)
+    row["self_heals"] = str(r.self_heals)
     return row
 
 
@@ -231,8 +254,11 @@ def write_csv(results: Sequence[SimResult], path: str) -> None:
 def _print_result(r: SimResult, tail: int) -> None:
     cleanup = "off" if r.cleanup_keep is None else f"keep={r.cleanup_keep}"
     print(f"seed={r.seed} steps={r.steps} slow={r.slow_enactor} "
-          f"slow_weight={r.slow_weight:.3f} cleanup={cleanup}")
-    print(f"broke={int(r.broke)} stuck={int(r.stuck)}")
+          f"slow_weight={r.slow_weight:.3f} cleanup={cleanup} "
+          f"fixes={'+'.join(r.fixes) or 'none'}")
+    print(f"broke={int(r.broke)} stuck={int(r.stuck)} "
+          f"rejected_writes={r.rejected_writes} skipped_deletes={r.skipped_deletes} "
+          f"self_heals={r.self_heals}")
     if r.first_violation_step is None:
         print("no invariant violated")
     else:
@@ -242,6 +268,17 @@ def _print_result(r: SimResult, tail: int) -> None:
         print(f"--- last {min(tail, len(r.trace))} steps ---")
         for e in r.trace[-tail:]:
             print(f"{e.step:>5}  {e.actor:<7}  {e.op}")
+
+
+def parse_fixes(text: str) -> frozenset[str]:
+    """'A,B' -> {'A', 'B'}; '' or 'none' -> empty (buggy mode)."""
+    if text.strip().lower() in ("", "none"):
+        return frozenset()
+    fixes = frozenset(f.strip().upper() for f in text.split(",") if f.strip())
+    unknown = sorted(fixes - KNOWN_FIXES)
+    if unknown:
+        raise argparse.ArgumentTypeError(f"unknown fixes: {unknown}")
+    return fixes
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -255,6 +292,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--k", type=int, default=3)
     p.add_argument("--no-cleanup", action="store_true",
                    help="disable cleanup for every Enactor (negative control)")
+    p.add_argument("--fixes", type=parse_fixes, default=frozenset(),
+                   help="comma-separated subset of A,B,C (default: none = buggy)")
     p.add_argument("--tail", type=int, default=20, help="trace lines to print")
     args = p.parse_args(argv)
 
@@ -263,6 +302,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         endpoints=args.endpoints,
         k=args.k,
         cleanup_keep=None if args.no_cleanup else CLEANUP_KEEP,
+        fixes=args.fixes,
     )
     if args.seed is not None:
         _print_result(simulate(args.seed, **kw), args.tail)

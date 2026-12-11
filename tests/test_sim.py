@@ -61,7 +61,7 @@ def test_trace_has_one_entry_per_step():
 
 def test_unknown_fix_is_rejected():
     with pytest.raises(ValueError):
-        simulate(1, fixes=frozenset({"A"}))
+        simulate(1, fixes=frozenset({"Z"}))
 
 
 def test_invalid_sizes_are_rejected():
@@ -123,3 +123,29 @@ def test_cli_csv_has_config_and_outcome_columns(tmp_path):
     assert rows[0]["endpoints"] == "3" and rows[0]["k"] == "3"
     assert {r["broke"] for r in rows} <= {"0", "1"}
     assert {r["stuck"] for r in rows} <= {"0", "1"}
+
+
+def test_parse_fixes():
+    from raceproof.sim import parse_fixes
+    assert parse_fixes("") == frozenset()
+    assert parse_fixes("none") == frozenset()
+    assert parse_fixes("a, B") == frozenset({"A", "B"})
+
+
+def test_cli_fixes_flag_and_csv_columns(tmp_path, capsys):
+    assert main(["--seed", "8", "--fixes", "A,B,C", "--tail", "0"]) == 0
+    out = capsys.readouterr().out
+    assert "fixes=A+B+C" in out
+    assert "no invariant violated" in out
+
+    path = tmp_path / "runs.csv"
+    main(["--seeds", "2", "--steps", "100", "--fixes", "B,A", "--out", str(path)])
+    rows = list(csv.DictReader(path.open()))
+    assert {r["fixes"] for r in rows} == {"A+B"}
+    for col in ("rejected_writes", "skipped_deletes", "self_heals"):
+        assert all(r[col].isdigit() for r in rows)
+
+
+def test_cli_rejects_unknown_fix():
+    with pytest.raises(SystemExit):
+        main(["--seed", "1", "--fixes", "Z"])

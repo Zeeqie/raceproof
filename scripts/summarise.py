@@ -44,9 +44,9 @@ def _distribution(label: str, values: list[int]) -> str:
     return f"| {label} | {len(values)} | {_fmt(statistics.median(values))} | {p90(values)} |"
 
 
-def _unique(rows: list[dict[str, str]], col: str) -> str:
-    vals = sorted({r[col] for r in rows}, key=lambda v: (v == "", v))
-    return ", ".join(v if v != "" else "none (cleanup off)" for v in vals)
+def _unique(rows: list[dict[str, str]], col: str, empty: str) -> str:
+    vals = sorted({r.get(col, "") for r in rows}, key=lambda v: (v == "", v))
+    return ", ".join(v if v != "" else empty for v in vals)
 
 
 def summarise(path: str | Path) -> str:
@@ -75,10 +75,11 @@ def summarise(path: str | Path) -> str:
         "|---|---|",
         f"| CSV sha256 | `{hashlib.sha256(raw).hexdigest()}` |",
         f"| Seeds | {min(seeds)}-{max(seeds)} ({n} runs) |",
-        f"| Steps | {_unique(rows, 'steps')} |",
-        f"| Endpoints | {_unique(rows, 'endpoints')} |",
-        f"| k | {_unique(rows, 'k')} |",
-        f"| cleanup_keep | {_unique(rows, 'cleanup_keep')} |",
+        f"| Steps | {_unique(rows, 'steps', 'n/a')} |",
+        f"| Endpoints | {_unique(rows, 'endpoints', 'n/a')} |",
+        f"| k | {_unique(rows, 'k', 'n/a')} |",
+        f"| cleanup_keep | {_unique(rows, 'cleanup_keep', 'none (cleanup off)')} |",
+        f"| Fixes | {_unique(rows, 'fixes', 'none (buggy)')} |",
         "",
         "| Outcome | Runs | Rate |",
         "|---|---|---|",
