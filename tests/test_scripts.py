@@ -86,3 +86,22 @@ def test_ablation_rejects_mismatched_settings(tmp_path):
     main(["--seeds", "10", "--steps", "150", "--out", str(b)])
     with pytest.raises(ValueError):
         ablation.build([str(a), str(b)])
+
+
+# --- check_readme_numbers ---
+
+def test_readme_numbers_tokens_skip_names_and_link_targets():
+    m = _import("check_readme_numbers")
+    text = "E4 p50 I1 ap-southeast-1 [x](a/e1_2.svg) 873/1000, 0-999 -0.04 5,483 27.82 ms"
+    assert m.tokens(text) == ["873/1000", "0-999", "-0.04", "5483", "27.82"]
+
+
+def test_readme_numbers_flags_a_number_with_no_source(tmp_path):
+    m = _import("check_readme_numbers")
+    for rel in m.SOURCES:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("| broke | 873/1000 |\n")
+    readme = "# x\n## Results\nbroke 873/1000, fixed 874/1000\n## Next\n99\n"
+    found, missing = m.check(readme, tmp_path)
+    assert found == [("873/1000", m.SOURCES[0])]
+    assert missing == ["874/1000"]  # 99 is outside Results: not checked

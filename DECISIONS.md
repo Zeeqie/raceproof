@@ -206,7 +206,7 @@ any actor between any two operations.
 
 | Job | What it proves |
 |---|---|
-| sim | tests pass; `make e1 e2 e4-summary` regenerates the committed results byte for byte (`git diff --exit-code`, plus no untracked files) |
+| sim | tests pass; `make e1 e2 e4-summary charts` regenerates the committed results and README charts byte for byte (`git diff --exit-code`, plus no untracked files); `make check-readme` finds every README Results number in a committed result |
 | ddb | the store contract and the threaded Fix A test pass on DynamoDB Local (`make test-ddb`: fail, not skip) |
 | security | no known vulnerability in any pinned dependency (pip-audit); no secret anywhere in git history (gitleaks) |
 

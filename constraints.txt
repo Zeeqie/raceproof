@@ -1,6 +1,6 @@
 # Exact versions of every package installed by `pip install -e '.[dev,aws,charts]'`,
 # direct and transitive, from a clean Python 3.12 venv (`pip freeze --exclude-editable`).
-# Used as a constraints file: `pip install -e '.[dev,aws]' -c constraints.txt`
+# Used as a constraints file: `pip install -e '.[dev,aws,charts]' -c constraints.txt`
 # (Makefile and CI), and audited by pip-audit in CI. Regenerate after changing
 # a pin in pyproject.toml.
 boto3==1.44.23

@@ -34,6 +34,10 @@ jobs:
         run: make e1 e2 PYTHON=python
       - name: Regenerate the E4/E5 summary from the committed raw data
         run: make e4-summary PYTHON=python
+      - name: Regenerate the README charts from committed results
+        run: make charts PYTHON=python
+      - name: README Results numbers all come from committed results
+        run: make check-readme PYTHON=python
       - name: Generated files must match the committed ones byte for byte
         run: |
           git diff --exit-code --stat -- experiments/

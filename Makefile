@@ -8,11 +8,11 @@ ENDPOINTS := 3
 K         := 3
 SIM       := $(PY) -m raceproof.sim --seeds $(SEEDS) --steps $(STEPS) --endpoints $(ENDPOINTS) --k $(K)
 
-.PHONY: test e1 e2 e4 e4-summary regen-check replay ddb-up ddb-down test-ddb aws-dry-run aws-cost
+.PHONY: test e1 e2 e4 e4-summary charts check-readme regen-check replay ddb-up ddb-down test-ddb aws-dry-run aws-cost
 
 $(PY):
 	$(PYTHON) -m venv $(VENV)
-	$(PY) -m pip install -q -e '.[dev,aws]' -c constraints.txt
+	$(PY) -m pip install -q -e '.[dev,aws,charts]' -c constraints.txt
 
 test: $(PY)
 	$(PY) -m pytest -q
@@ -91,3 +91,13 @@ aws-dry-run: $(PY)
 
 aws-cost: $(PY)
 	$(PY) scripts/aws_cost.py
+
+# README charts (SVG, byte-for-byte deterministic) from committed results only.
+# Older venvs made before the charts extra get matplotlib from constraints.
+charts: $(PY)
+	@$(PY) -c 'import matplotlib' 2>/dev/null || $(PY) -m pip install -q -e '.[charts]' -c constraints.txt
+	$(PY) scripts/charts.py
+
+# Every number in README's Results section must appear in a committed result.
+check-readme: $(PY)
+	$(PY) scripts/check_readme_numbers.py
