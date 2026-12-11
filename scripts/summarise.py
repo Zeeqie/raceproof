@@ -7,7 +7,9 @@ by hand.
 
 Definitions:
   broke  run where some endpoint resolved to no IPs at some step (I1 or I3)
-  stuck  run where a break outlived k recovery passes (I4)
+  stuck  run where one endpoint stayed broken for k recovery passes (I4,
+         counted per endpoint, DECISIONS.md D10)
+  broken at end  run with some endpoint broken (I1/I3) after the last step
   I2     run where an endpoint's generation went backwards at some step
   median statistics.median (mean of the two middle values for even n)
   p90    nearest-rank: sorted(values)[ceil(0.9 * n) - 1]
@@ -59,6 +61,7 @@ def summarise(path: str | Path) -> str:
 
     broke = [r for r in rows if r["broke"] == "1"]
     stuck = [r for r in rows if r["stuck"] == "1"]
+    at_end = [r for r in rows if r["broken_at_end"] == "1"]
     i2 = [r for r in rows if r["first_I2"] != ""]
     anyv = [r for r in rows if r["first_violation_step"] != ""]
 
@@ -86,6 +89,7 @@ def summarise(path: str | Path) -> str:
         "|---|---|---|",
         "| broke (any I1 or I3) | {} | {} |".format(*_rate(len(broke), n)),
         "| stuck (I4) | {} | {} |".format(*_rate(len(stuck), n)),
+        "| broken at end (I1 or I3 after the last step) | {} | {} |".format(*_rate(len(at_end), n)),
         "| I2 (generation went backwards) | {} | {} |".format(*_rate(len(i2), n)),
         "| any invariant | {} | {} |".format(*_rate(len(anyv), n)),
         "",

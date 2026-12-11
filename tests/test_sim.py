@@ -163,3 +163,32 @@ def test_keep_newest_option_reaches_result_and_csv(tmp_path):
     path = tmp_path / "runs.csv"
     main(["--seeds", "2", "--steps", "100", "--fixes", "B", "--keep-newest", "1", "--out", str(path)])
     assert {r["keep_newest"] for r in csv.DictReader(path.open())} == {"1"}
+
+
+# --- D10: I4 counted per endpoint (pinned from the regeneration check) ---
+
+
+def test_overlapping_breaks_no_longer_count_as_stuck():
+    # Fix C, seed 105: with the old global counter, I4 fired at step 495
+    # (commit ef09794). Per endpoint, no single endpoint stays broken for
+    # k=3 passes.
+    r = simulate(105, fixes=frozenset("C"))
+    assert r.broke and not r.stuck
+
+
+def test_per_endpoint_counter_delays_i4():
+    # Buggy, seed 204: I4 moved from step 120 (global counter) to 177.
+    r = simulate(204)
+    assert dict(r.first_step_by_invariant)["I4"] == 177
+
+
+def test_broken_at_end_and_heal_stale_writes_pinned_for_seed_8():
+    got = {
+        f: (r.broken_at_end, r.heal_stale_writes)
+        for f in ("", "B", "C", "BC", "AC")
+        for r in [simulate(8, fixes=frozenset(f))]
+    }
+    assert got == {
+        "": (True, 0), "B": (False, 0), "C": (False, 3),
+        "BC": (False, 3), "AC": (False, 0),
+    }

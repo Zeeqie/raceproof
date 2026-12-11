@@ -128,3 +128,20 @@ can fire on a stale read: the endpoint has already moved on and the old plan
 was deleted safely. The heal is then harmless (with Fix A its writes are
 rejected), but it means the `self_heals` counter counts heal attempts, not
 outages repaired.
+
+## D10. Count I4 recovery passes per endpoint, over one counter for the whole system
+
+Because I4 is a property of one endpoint ("this endpoint did not recover"),
+so the passes that count against it must start when that endpoint became
+broken and reset when that endpoint heals. The first simulator used one
+counter that started when any endpoint broke and reset only when every
+endpoint was healthy, so separate short breaks that overlapped in time were
+added together (docs/incidents.md INC-1).
+
+Definition: an endpoint violates I4 when it has been broken (I1 or I3)
+continuously while k complete Enactor passes finished, by any Enactor. A
+pass counts even if it did nothing useful (it found the plan up to date,
+aborted, or had a write rejected). I4 therefore means "not recovered within
+k passes", not "never recovers". The simulator also records `broken_at_end`
+(some endpoint broken after the last step), which is the closer measure of
+"needs manual repair".

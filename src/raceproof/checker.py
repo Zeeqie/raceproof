@@ -39,15 +39,17 @@ def check(
     endpoints: Sequence[str],
     history: Sequence[Mapping[str, int]],
     *,
-    recovery_passes: int = 0,
+    recovery_passes: int | Mapping[str, int] = 0,
     k: int = 3,
 ) -> list[Violation]:
     """Return every invariant violation in the current state.
 
     history          -- earlier snapshots from applied_generations(), oldest
                         first; used for I2
-    recovery_passes  -- complete Enactor passes run since the fault; used
-                        for I4
+    recovery_passes  -- complete Enactor passes run since the endpoint became
+                        (continuously) broken; a mapping gives one count per
+                        endpoint (missing = 0), an int applies to all; used
+                        for I4 (DECISIONS.md D10)
     k                -- passes allowed before a broken endpoint counts as
                         stuck (I4)
     """
@@ -58,6 +60,11 @@ def check(
     for ep in endpoints:
         gen = store.get_endpoint(ep).active_generation
         broken = False
+        passes = (
+            recovery_passes.get(ep, 0)
+            if isinstance(recovery_passes, Mapping)
+            else recovery_passes
+        )
 
         if gen > 0 and resolve(store, ep) == ():
             broken = True
@@ -75,9 +82,9 @@ def check(
             broken = True
             violations.append(Violation("I3", ep, f"active plan {gen} is missing"))
 
-        if broken and recovery_passes >= k:
+        if broken and passes >= k:
             violations.append(
-                Violation("I4", ep, f"still broken after {recovery_passes} recovery passes")
+                Violation("I4", ep, f"still broken after {passes} recovery passes")
             )
 
     return violations

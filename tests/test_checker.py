@@ -113,3 +113,17 @@ def test_check_is_deterministic_and_read_only():
     second = check(s, EPS, history, recovery_passes=3)
     assert first == second
     assert (s.list_generations(), applied_generations(s, EPS)) == before
+
+
+def test_recovery_passes_can_be_given_per_endpoint():
+    s = InMemoryStore()
+    s.set_endpoint("ep-1", 2)  # broken: plan 2 missing
+    s.set_endpoint("ep-2", 2)  # broken too
+    v = check(s, ["ep-1", "ep-2"], [], recovery_passes={"ep-1": 3, "ep-2": 1}, k=3)
+    assert [(x.invariant, x.endpoint) for x in v if x.invariant == "I4"] == [("I4", "ep-1")]
+
+
+def test_missing_endpoint_in_mapping_counts_as_zero_passes():
+    s = InMemoryStore()
+    s.set_endpoint("ep-1", 2)
+    assert "I4" not in ids(check(s, EP, [], recovery_passes={}, k=1))

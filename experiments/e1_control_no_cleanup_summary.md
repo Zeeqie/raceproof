@@ -2,7 +2,7 @@
 
 | Run | Value |
 |---|---|
-| CSV sha256 | `875d90713305c2e3825458deb8b53edbfebada8ca4d2c864647b6418a99c55fd` |
+| CSV sha256 | `d1284276f2f4dd0be8676c16543273b780544b027dc2b1d791cce372cca6b565` |
 | Seeds | 0-999 (1000 runs) |
 | Steps | 600 |
 | Endpoints | 3 |
@@ -15,6 +15,7 @@
 |---|---|---|
 | broke (any I1 or I3) | 0/1000 | 0.0% |
 | stuck (I4) | 0/1000 | 0.0% |
+| broken at end (I1 or I3 after the last step) | 0/1000 | 0.0% |
 | I2 (generation went backwards) | 1000/1000 | 100.0% |
 | any invariant | 1000/1000 | 100.0% |
 

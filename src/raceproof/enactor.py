@@ -75,6 +75,9 @@ class Enactor:
         self.rejected_writes = 0  # Fix A: compare-and-set said no
         self.skipped_deletes = 0  # Fix B: plan still in use, not deleted
         self.self_heals = 0  # Fix C: missing current plan, rolled forward anyway
+        # True while the current pass is a Fix C heal pass (read by the
+        # simulator to attribute stale-pointer writes; no effect on behaviour).
+        self.in_heal_pass = False
 
     def run(self) -> Iterator[str]:
         """One pass: apply the latest plan to every endpoint, then clean up.
@@ -82,6 +85,7 @@ class Enactor:
         Yields after every store operation, so the scheduler can interleave
         other actors at each of these points.
         """
+        self.in_heal_pass = False
         if not self._endpoints:
             return
 
@@ -113,6 +117,7 @@ class Enactor:
                 return  # stuck: cannot roll forward, nothing written
             if heal:
                 self.self_heals += 1
+                self.in_heal_pass = True
 
         # USE (time of use).
         # Buggy: unconditional writes, no re-check. Between the CHECK above

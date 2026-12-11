@@ -17,32 +17,35 @@ def _import(name):
         sys.path.pop(0)
 
 
-# --- compare_e1 ---
+# --- check_regeneration ---
+
+BASE = {"seed": "0", "broke": "1", "stuck": "1", "violated": "I1|I3|I4",
+        "first_I1": "5", "first_I2": "", "first_I3": "5", "first_I4": "40",
+        "steps": "600"}
 
 
-def test_compare_identical_rows_has_no_mismatches():
-    compare_e1 = _import("compare_e1")
-    rows = {"0": {"seed": "0", "broke": "1", "stuck": "0", "first_I1": "5",
-                  "first_I2": "", "first_I3": "5", "first_I4": "", "steps": "600"}}
-    assert compare_e1.compare(rows, rows) == ([], [])
+def test_regeneration_allows_stuck_and_first_i4_to_change():
+    check_regeneration = _import("check_regeneration")
+    new = dict(BASE, stuck="0", first_I4="", violated="I1|I3")
+    r = check_regeneration.compare({"0": BASE}, {"0": new})
+    assert r["mismatches"] == []
+    assert (r["stuck_before"], r["stuck_after"], r["down"], r["up"]) == (1, 0, 1, 0)
 
 
-def test_compare_reports_key_and_other_mismatches():
-    compare_e1 = _import("compare_e1")
-    old = {"0": {"seed": "0", "broke": "1", "stuck": "0", "first_I1": "5",
-                 "first_I2": "", "first_I3": "5", "first_I4": "", "steps": "600"}}
-    new = {"0": dict(old["0"], stuck="1", steps="500")}
-    key, other = compare_e1.compare(old, new)
-    assert key == ["seed 0 stuck: committed='0' regenerated='1'"]
-    assert other == ["seed 0 steps: committed='600' regenerated='500'"]
+def test_regeneration_flags_any_other_change():
+    check_regeneration = _import("check_regeneration")
+    new = dict(BASE, first_I1="6", violated="I1|I2|I3")
+    r = check_regeneration.compare({"0": BASE}, {"0": new})
+    assert sorted(r["mismatches"]) == [
+        "seed 0 first_I1: committed='5' regenerated='6'",
+        "seed 0 violated: committed='I1|I3' regenerated='I1|I2|I3'",
+    ]
 
 
-def test_compare_reports_different_seed_sets():
-    compare_e1 = _import("compare_e1")
-    row = {"seed": "0", "broke": "0", "stuck": "0", "first_I1": "",
-           "first_I2": "", "first_I3": "", "first_I4": ""}
-    key, _ = compare_e1.compare({"0": row}, {"1": dict(row, seed="1")})
-    assert key and key[0].startswith("seed sets differ")
+def test_regeneration_reports_different_seed_sets():
+    check_regeneration = _import("check_regeneration")
+    r = check_regeneration.compare({"0": BASE}, {"1": dict(BASE, seed="1")})
+    assert r["seed_sets_differ"]
 
 
 # --- ablation ---

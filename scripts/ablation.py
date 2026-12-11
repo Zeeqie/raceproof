@@ -8,13 +8,15 @@ settings (seeds, steps, endpoints, k, cleanup_keep) as the others.
 
 Columns:
   broke                 runs with any I1 or I3 violation
-  stuck                 runs with an I4 violation
+  stuck                 runs where one endpoint stayed broken for k passes (I4)
+  broken at end         runs with some endpoint broken after the last step
   I2                    runs where a generation went backwards
   rejected writes       sum over runs of Fix A compare-and-set rejections
   skipped deletes       sum over runs of Fix B deletes refused (plan in use)
   heal attempts         sum over runs of Fix C self-heal passes
   stale-pointer writes  sum over runs of endpoint writes that left the
                         endpoint pointing at an already-deleted plan
+  heal stale writes     the subset of those made during a Fix C heal pass
 """
 
 from __future__ import annotations
@@ -66,11 +68,13 @@ def load(path: str) -> dict:
         "n": n,
         "broke": sum(r["broke"] == "1" for r in rows),
         "stuck": sum(r["stuck"] == "1" for r in rows),
+        "at_end": sum(r["broken_at_end"] == "1" for r in rows),
         "i2": sum(r["first_I2"] != "" for r in rows),
         "rejected": total("rejected_writes"),
         "skipped": total("skipped_deletes"),
         "heals": total("self_heals"),
         "stale": total("stale_pointer_writes"),
+        "heal_stale": total("heal_stale_writes"),
     }
 
 
@@ -94,15 +98,16 @@ def build(paths: list[str]) -> str:
         f"Seeds {seeds[0]}-{seeds[-1]} ({first['n']} runs per config), steps {steps}, "
         f"endpoints {endpoints}, k {k}, cleanup_keep {cleanup_keep}.",
         "",
-        "| Config | broke | stuck | I2 | rejected writes | skipped deletes "
-        "| heal attempts | stale-pointer writes |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Config | broke | stuck | broken at end | I2 | rejected writes "
+        "| skipped deletes | heal attempts | stale-pointer writes | heal stale writes |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for c in configs:
         n = c["n"]
         lines.append(
-            f"| {c['label']} | {c['broke']}/{n} | {c['stuck']}/{n} | {c['i2']}/{n} "
-            f"| {c['rejected']} | {c['skipped']} | {c['heals']} | {c['stale']} |"
+            f"| {c['label']} | {c['broke']}/{n} | {c['stuck']}/{n} | {c['at_end']}/{n} "
+            f"| {c['i2']}/{n} | {c['rejected']} | {c['skipped']} | {c['heals']} "
+            f"| {c['stale']} | {c['heal_stale']} |"
         )
     lines += ["", "| CSV | sha256 |", "|---|---|"]
     for c in configs:

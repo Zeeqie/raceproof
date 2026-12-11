@@ -68,6 +68,8 @@ class SimResult:
     skipped_deletes: int  # Fix B, summed over Enactors
     self_heals: int  # Fix C, summed over Enactors
     stale_pointer_writes: int  # writes that left an endpoint on a deleted plan
+    heal_stale_writes: int  # ...of which made during a Fix C heal pass
+    broken_at_end: bool  # some endpoint broken (I1/I3) after the last step
     trace: tuple[TraceEntry, ...]
 
     @property
@@ -183,11 +185,14 @@ def simulate(
     # I2 history kept as a running high-water mark: same answer as the full
     # snapshot list, without O(steps) work per check.
     high_water = {ep: 0 for ep in eps}
-    broken = False  # any I1/I3 violation right now
-    recovery_passes = 0  # passes completed since the current breakage began
+    # Per endpoint (D10): is it broken (I1/I3) right now, and how many
+    # complete Enactor passes have finished since it became broken.
+    broken = {ep: False for ep in eps}
+    recovery_passes = {ep: 0 for ep in eps}
     first: dict[str, int] = {}
     trace: list[TraceEntry] = []
     stale_pointer_writes = 0
+    heal_stale_writes = 0
 
     for i in range(steps):
         name = rng.choices(names, weights)[0]
@@ -195,18 +200,24 @@ def simulate(
             op = next(planner)
         else:
             op, completed = actors[name].step()
-            if completed and broken:
-                recovery_passes += 1
+            if completed:
+                for ep in eps:
+                    if broken[ep]:
+                        recovery_passes[ep] += 1
         trace.append(TraceEntry(i, name, op))
         if _left_pointer_to_deleted_plan(store, op):
             stale_pointer_writes += 1
+            if name != "planner" and actors[name].enactor.in_heal_pass:
+                heal_stale_writes += 1
 
         violations = check(store, eps, [high_water], recovery_passes=recovery_passes, k=k)
         for v in violations:
             first.setdefault(v.invariant, i)
-        broken = any(v.invariant in ("I1", "I3") for v in violations)
-        if not broken:
-            recovery_passes = 0
+        now_broken = {v.endpoint for v in violations if v.invariant in ("I1", "I3")}
+        for ep in eps:
+            broken[ep] = ep in now_broken
+            if not broken[ep]:
+                recovery_passes[ep] = 0  # healed: next break starts from 0
 
         for ep, g in applied_generations(store, eps).items():
             high_water[ep] = max(high_water[ep], g)
@@ -230,6 +241,8 @@ def simulate(
         skipped_deletes=sum(e.skipped_deletes for e in enactors),
         self_heals=sum(e.self_heals for e in enactors),
         stale_pointer_writes=stale_pointer_writes,
+        heal_stale_writes=heal_stale_writes,
+        broken_at_end=any(broken.values()),
         trace=tuple(trace),
     )
 
@@ -242,6 +255,7 @@ CSV_FIELDS = [
     "slow_weight", "first_violation_step", "violated", "broke", "stuck",
     "first_I1", "first_I2", "first_I3", "first_I4",
     "rejected_writes", "skipped_deletes", "self_heals", "stale_pointer_writes",
+    "heal_stale_writes", "broken_at_end",
 ]
 
 
@@ -268,6 +282,8 @@ def _csv_row(r: SimResult) -> dict[str, str]:
     row["skipped_deletes"] = str(r.skipped_deletes)
     row["self_heals"] = str(r.self_heals)
     row["stale_pointer_writes"] = str(r.stale_pointer_writes)
+    row["heal_stale_writes"] = str(r.heal_stale_writes)
+    row["broken_at_end"] = str(int(r.broken_at_end))
     return row
 
 
@@ -286,7 +302,8 @@ def _print_result(r: SimResult, tail: int) -> None:
           f"fixes={'+'.join(r.fixes) or 'none'}")
     print(f"broke={int(r.broke)} stuck={int(r.stuck)} "
           f"rejected_writes={r.rejected_writes} skipped_deletes={r.skipped_deletes} "
-          f"self_heals={r.self_heals} stale_pointer_writes={r.stale_pointer_writes}")
+          f"self_heals={r.self_heals} stale_pointer_writes={r.stale_pointer_writes} "
+          f"heal_stale_writes={r.heal_stale_writes} broken_at_end={int(r.broken_at_end)}")
     if r.first_violation_step is None:
         print("no invariant violated")
     else:
