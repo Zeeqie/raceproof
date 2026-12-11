@@ -1,0 +1,10 @@
+# DynamoDB Local for the store contract tests (make ddb-up / make test-ddb / make ddb-down).
+# Pinned by digest, not tag: the multi-arch OCI index digest of amazon/dynamodb-local:latest
+# as reported by `docker buildx imagetools inspect amazon/dynamodb-local:latest`.
+# Bound to 127.0.0.1 only, so nothing outside this machine can reach it.
+services:
+  dynamodb-local:
+    image: amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+    command: ["-jar", "DynamoDBLocal.jar", "-inMemory"]
+    ports:
+      - "127.0.0.1:8000:8000"

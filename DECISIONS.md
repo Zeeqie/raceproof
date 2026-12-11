@@ -145,3 +145,32 @@ aborted, or had a write rejected). I4 therefore means "not recovered within
 k passes", not "never recovers". The simulator also records `broken_at_end`
 (some endpoint broken after the last step), which is the closer measure of
 "needs manual repair".
+
+## D11. DynamoDBStore: strongly consistent reads and a Scan for the latest generation, over eventually consistent reads and a counter item
+
+Every read in `DynamoDBStore` sets `ConsistentRead=True` (GetItem and Scan).
+The race under study is already a stale-read bug: the Enactor's one-time
+check goes stale while it works. An eventually consistent read could return
+data that is stale before the Enactor even starts, which is a second source
+of staleness the simulator does not model. Results on DynamoDB would then
+mix the two, and a failure could not be traced to the TOCTOU alone.
+Strongly consistent reads cost twice the read capacity of eventually
+consistent ones; at this table size that is negligible.
+
+The fixes do not depend on these reads being fresh. Fix A's condition
+(`attribute_not_exists(#g) OR #g < :g`) and Fix B's per-endpoint
+ConditionCheck are evaluated by DynamoDB at write time against the current
+item, whatever the reader saw before. Consistent reads remove noise; the
+conditions are what make the writes safe.
+
+`latest_generation` and `list_generations` use a paginated, consistent Scan
+of the plans table. A Scan reads every item, so its cost grows with the
+number of plans kept. Alternatives:
+
+| Option | Cost per call | Why not here |
+|---|---|---|
+| Scan (chosen) | all plan items | Plans stay few (cleanup), and it needs no extra item to keep in sync |
+| Counter item updated on each put | one item | A second write per put; keeping counter and plans in step is its own race |
+| Single-partition Query on a sort key | items in one partition | Puts every plan in one partition (hot key); a schema built for a demo |
+
+If plan counts grew large, the Query layout would be the first change.

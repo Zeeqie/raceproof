@@ -65,3 +65,29 @@ errors.
 
 **Lesson.** Check that a mutant compiles before trusting what the suite says
 about it.
+
+## INC-3: `make ddb-up` reported ready before DynamoDB Local could answer
+
+**Timeline** (all 2026-12-11, before any commit of the DynamoDB backend)
+
+| Run | Event |
+|---|---|
+| 1 | `make ddb-up` waits for TCP port 8000 to accept a connection, prints "up". `make test-ddb`: 43 passed, 1 error. The first test's CreateTable got `ConnectionClosedError` (remote end closed the connection without a response) after 4 attempts. |
+| 2 | Same sequence with the image already pulled: same single error on the same first test. |
+| 3 | Wait replaced by `scripts/wait_for_ddb.py` (wait for an HTTP response). 44 passed. |
+
+**Root cause.** Docker Desktop's port forwarder on the host accepts TCP
+connections as soon as the container starts, before the Java server inside
+is listening. The readiness check tested "port open", and the tests then
+used it as "server ready": a time-of-check to time-of-use gap in the test
+harness itself.
+
+**Impact.** None on results; it made `make test-ddb` fail on its first test
+right after `make ddb-up`. No numbers were produced against DynamoDB yet.
+
+**Fix.** Readiness means the server returned an HTTP response (any status;
+a bare POST gets 400). A dropped connection means not ready; retry every
+0.5 s up to 60 s.
+
+**Lesson.** A readiness check must exercise the same path the user takes,
+not a cheaper proxy for it.

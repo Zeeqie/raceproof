@@ -8,11 +8,11 @@ ENDPOINTS := 3
 K         := 3
 SIM       := $(PY) -m raceproof.sim --seeds $(SEEDS) --steps $(STEPS) --endpoints $(ENDPOINTS) --k $(K)
 
-.PHONY: test e1 e2 regen-check replay
+.PHONY: test e1 e2 regen-check replay ddb-up ddb-down test-ddb
 
 $(PY):
 	$(PYTHON) -m venv $(VENV)
-	$(PY) -m pip install -q -e '.[dev]'
+	$(PY) -m pip install -q -e '.[dev,aws]'
 
 test: $(PY)
 	$(PY) -m pytest -q
@@ -54,3 +54,17 @@ regen-check: $(PY)
 replay: $(PY)
 	@test -n "$(SEED)" || { echo "usage: make replay SEED=N [ARGS=...]"; exit 2; }
 	$(PY) -m raceproof.sim --seed $(SEED) --steps $(STEPS) --endpoints $(ENDPOINTS) --k $(K) --tail 40 $(ARGS)
+
+# DynamoDB Local (Docker, bound to 127.0.0.1 only). No AWS account involved.
+DDB_ENDPOINT ?= http://127.0.0.1:8000
+
+ddb-up: $(PY)
+	docker compose up -d dynamodb-local
+	$(PY) scripts/wait_for_ddb.py $(DDB_ENDPOINT) 60
+
+ddb-down:
+	docker compose down
+
+# Store contract tests against DynamoDB Local; fails (not skips) if it is down.
+test-ddb: $(PY)
+	RACEPROOF_REQUIRE_DDB=1 RACEPROOF_DDB_ENDPOINT=$(DDB_ENDPOINT) $(PY) -m pytest -q tests/test_store_contract.py

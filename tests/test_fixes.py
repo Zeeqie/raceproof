@@ -25,51 +25,6 @@ def store_with_plans(n: int) -> tuple[InMemoryStore, Planner]:
     return s, p
 
 
-# --- Store: conditional operations ---
-
-
-def test_set_if_newer_accepts_higher_generation():
-    s = InMemoryStore()
-    assert s.set_endpoint_if_newer("ep-1", 1) is True
-    assert s.set_endpoint_if_newer("ep-1", 2) is True
-    assert s.get_endpoint("ep-1").active_generation == 2
-
-
-def test_set_if_newer_rejects_equal_generation():
-    s = InMemoryStore()
-    s.set_endpoint("ep-1", 2)
-    assert s.set_endpoint_if_newer("ep-1", 2) is False
-    assert s.get_endpoint("ep-1").active_generation == 2
-
-
-def test_set_if_newer_rejects_older_generation():
-    s = InMemoryStore()
-    s.set_endpoint("ep-1", 3)
-    assert s.set_endpoint_if_newer("ep-1", 1) is False
-    assert s.get_endpoint("ep-1").active_generation == 3
-
-
-def test_delete_if_unused_deletes_unused_plan():
-    s, _ = store_with_plans(2)
-    s.set_endpoint("ep-1", 2)
-    assert s.delete_plan_if_unused(1, EPS) is True
-    assert s.get_plan(1) is None
-
-
-def test_delete_if_unused_keeps_plan_in_use_by_any_endpoint():
-    s, _ = store_with_plans(2)
-    s.set_endpoint("ep-1", 2)
-    s.set_endpoint("ep-3", 1)
-    assert s.delete_plan_if_unused(1, EPS) is False
-    assert s.get_plan(1) is not None
-
-
-def test_delete_if_unused_only_checks_the_endpoints_it_is_given():
-    s, _ = store_with_plans(1)
-    s.set_endpoint("other", 1)
-    assert s.delete_plan_if_unused(1, EPS) is True  # "other" not listed
-
-
 # --- Enactor: validation ---
 
 
